@@ -18,7 +18,7 @@ resolved to version 1.21.1 in [Cargo.lock](../Cargo.lock). The
 
 Installing `.posthog(...)` enables reactive flag updates and bounded quit
 cleanup by default. Lifecycle events, screen names, interaction tracking,
-panic reports and replay each require explicit setup in the app.
+link attribution, panic reports and replay each require explicit setup in the app.
 
 ## Events, identity and delivery
 
@@ -50,15 +50,19 @@ clears the saved choice and restores the configured default.
 | Lifecycle | Rune · Opt-in open, focus, blur, foreground, background and quit | Page views and page leaves | Install, update, open and foreground/background by default |
 | Screen or page navigation | Rune · Named initial screen, keyed route mounts or SDK `screen` | Automatic page views, optional history changes, manual events | Automatic UIKit screens, SwiftUI view modifier or manual `screen` |
 | Named action events | Rune · `.track(...).on_press(...)` after a handler returns | Call `capture` in a handler | Call `capture` in a handler |
-| Interaction autocapture | Rune · Opt-in primary pointer downs on allowlisted keys and roles | DOM clicks and form interactions | Opt-in UIKit controls and SwiftUI taps |
-| Rage clicks or repeated taps | — | Yes | Yes |
-| Dead clicks and heatmaps | — | [Both available](https://posthog.com/docs/libraries/js) | — |
-| Entry attribution | App supplies properties | Referrer and campaign parameters | Deep link APIs and SwiftUI listener |
+| Interaction autocapture | Rune · Opt-in primary pointer downs, optional key filter | DOM clicks and form interactions | Opt-in UIKit controls and SwiftUI taps |
+| Control text | Rune · [On by default for enabled collectors](../README.md#control-text-and-labels), disable with `capture_autocapture_element_text(false)` | [`mask_all_text`](https://posthog.com/docs/libraries/js/1.x.x) defaults to false | [`captureAutocaptureElementText`](https://posthog.com/docs/libraries/ios#posthogconfigcaptureautocaptureelementtext) defaults to true |
+| Developer labels | Rune · `posthog_label`, test ID or key | DOM attributes including `aria-label` unless masked or excluded | `postHogLabel` and SwiftUI accessibility identifiers |
+| Rage clicks or repeated taps | Rune · Three nearby presses on the same target | Yes | Yes |
+| Dead clicks | Rune · [Delayed UI response check](../README.md#dead-click-detection) on the main window | [Page response detection](https://posthog.com/docs/product-analytics/autocapture) | — |
+| Heatmaps | Rune · [Normalized press points](../README.md#heatmap-points) as custom events, collection only | [Collection and web visualization](https://posthog.com/docs/toolbar/heatmaps) | — |
+| Entry attribution | Rune · [Full link URL, optional referrer and first and latest UTM campaigns](../README.md#deep-link-attribution) | Page URL, referrer and campaign parameters | [Full link URL and optional referrer](https://github.com/PostHog/posthog-ios/blob/42bb10d1e53548c399c23a610b7b867247bef33e/PostHog/AppLifeCycle/PostHogDeepLinkHelper.swift#L16-L28) |
 | Push subscriptions and opens | — | — | [APNs token registration and notification opens](https://posthog.com/docs/workflows/push) |
 
-**Choosing a Rune event.** Use [`observe_presses`](../src/element.rs) for
-pointer activity. Its control metadata contains only key and role. A user
-can still cancel the click. Use `.track(...)` for activations, including
+**Choosing a Rune event.** Use [`observe_all_presses`](../src/element.rs)
+for pointer activity or `observe_presses` to specify keys.
+Only the optional heatmap collector includes coordinates.
+A user can still cancel the click. Use `.track(...)` for activations, including
 keyboard input. If saving a file is asynchronous, capture the success event
 when the save finishes.
 

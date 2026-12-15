@@ -2,7 +2,7 @@
 //!
 //! Give your app state an [`Analytics`] field and implement [`PostHogState`].
 //! [`PostHogAppExt::posthog`] installs a stateful client and optional Rune hooks.
-//! [`PostHogElExt`] adds named events and privacy-filtered press observation.
+//! [`PostHogElExt`] adds named events and configurable press observation.
 //!
 //! ```no_run
 //! use posthog_rune::{Analytics, PostHog, PostHogAppExt, PostHogElExt, PostHogState};
@@ -32,7 +32,9 @@
 #![deny(missing_docs)]
 
 mod app;
+mod attribution;
 mod element;
+mod interactions;
 #[cfg(feature = "session-replay")]
 mod replay;
 
@@ -42,6 +44,7 @@ pub use posthog::{FlagValue, PostHogError, stateful};
 #[cfg(feature = "session-replay")]
 pub use replay::Replay;
 
+use interactions::{Observer, PressOptions};
 use stateful::{Client, Config, FeatureFlagResult};
 use std::ops::Deref;
 use std::sync::Arc;
@@ -50,14 +53,16 @@ use std::time::Duration;
 /// Configuration for one Rune app. No SDK workers start until installation.
 ///
 /// Explicit capture and the SDK's normal persistence, consent, sessions and
-/// flag loading are available by default. Lifecycle, presses, panics, screens
-/// and replay each require opting in.
+/// flag loading are available by default. Lifecycle, presses, link attribution,
+/// panics, screens and replay each require opting in.
 #[must_use]
 pub struct PostHog {
     config: Config,
     lifecycle: bool,
     panics: bool,
-    autocapture: bool,
+    presses: PressOptions,
+    deep_links: bool,
+    attribution: Arc<attribution::Attribution>,
     reactive_flags: bool,
     initial_screen: Option<&'static str>,
     #[cfg(feature = "session-replay")]
@@ -72,10 +77,12 @@ impl PostHog {
         config.sdk_version = env!("CARGO_PKG_VERSION").into();
         config.shutdown_timeout = Duration::from_secs(2);
         Self {
+            attribution: attribution::Attribution::prepare(&mut config),
             config,
             lifecycle: false,
             panics: false,
-            autocapture: false,
+            presses: PressOptions::default(),
+            deep_links: false,
             reactive_flags: true,
             initial_screen: None,
             #[cfg(feature = "session-replay")]
@@ -116,14 +123,61 @@ impl PostHog {
         self
     }
 
-    /// Enable [`PostHogElExt::observe_presses`] on explicitly instrumented views.
+    /// Record interactive controls under [`PostHogElExt::observe_all_presses`]
+    /// or [`PostHogElExt::observe_presses`].
     pub fn autocapture(mut self, enabled: bool) -> Self {
-        self.autocapture = enabled;
+        self.presses.autocapture = enabled;
+        self
+    }
+
+    /// Include control text and values in press events (default true).
+    /// Applies to all four press collectors independently of autocapture.
+    /// Disabling this keeps developer IDs such as [`PostHogElExt::posthog_label`].
+    /// Explicit events and session replay are unaffected.
+    pub fn capture_autocapture_element_text(mut self, enabled: bool) -> Self {
+        self.presses.capture_text = enabled;
+        self
+    }
+
+    /// Report three rapid, nearby primary presses on the same target.
+    /// Requires a press observer, independently of autocapture.
+    pub fn rage_clicks(mut self, enabled: bool) -> Self {
+        self.presses.rage = enabled;
+        self
+    }
+
+    /// Check for unresponsive targets on the main window after it becomes ready.
+    /// Requires a press observer, independently of autocapture.
+    pub fn dead_clicks(mut self, enabled: bool) -> Self {
+        self.presses.dead = enabled;
+        self
+    }
+
+    /// Set the grace period for a UI response (default three seconds).
+    /// Clamped to 50 ms through 60 s. Does not enable dead click collection.
+    pub fn dead_click_timeout(mut self, timeout: Duration) -> Self {
+        self.presses.timeout = timeout.clamp(Duration::from_millis(50), Duration::from_secs(60));
+        self
+    }
+
+    /// Capture normalized primary press coordinates as `rune_heatmap` events.
+    /// Requires a press observer.
+    pub fn heatmaps(mut self, enabled: bool) -> Self {
+        self.presses.heatmaps = enabled;
+        self
+    }
+
+    /// Install Rune's single `on_open_url` hook and capture full URLs and
+    /// campaign attribution. URLs may include tokens or other sensitive data.
+    /// Use [`PostHogState::on_open_url`] for routing, or register your own hook
+    /// after installation and call [`Analytics::capture_deep_link`] from it.
+    pub fn deep_link_attribution(mut self, enabled: bool) -> Self {
+        self.deep_links = enabled;
         self
     }
 
     /// Report this stable, non-sensitive screen name on each native window ready.
-    /// Use [`Client::screen`] for subsequent navigation.
+    /// Use [`Analytics::screen`] for subsequent navigation.
     pub fn initial_screen(mut self, name: &'static str) -> Self {
         self.initial_screen = Some(name);
         self
@@ -146,13 +200,15 @@ impl PostHog {
 
 /// A cheap, cloneable handle to this app's [stateful SDK client](Client).
 ///
-/// Dereferences to [`Client`] for `capture`, `screen`, `identify`, `opt_in`,
-/// `opt_out`, `reset` and the rest of the SDK. The default is disabled until
-/// Rune drains the installation update. Clone it after that point.
+/// Dereferences to [`Client`] for the SDK's remaining methods. Use this
+/// handle's identity, consent and screen methods to clear pending press
+/// observations. The default is disabled until Rune drains the installation
+/// update. Clone it after that point.
 #[derive(Clone)]
 pub struct Analytics {
     client: Arc<Client>,
-    autocapture: bool,
+    observer: Option<Arc<Observer>>,
+    attribution: Option<Arc<attribution::Attribution>>,
 }
 
 impl Default for Analytics {
@@ -168,7 +224,46 @@ impl Analytics {
     pub fn from_client(client: Arc<Client>) -> Self {
         Self {
             client,
-            autocapture: false,
+            observer: None,
+            attribution: None,
+        }
+    }
+
+    /// Stop collection and discard any in-progress burst or dead click check.
+    pub fn opt_out(&self) {
+        self.client.opt_out();
+        self.clear_presses();
+    }
+
+    /// Reset the SDK identity, consent choice, campaign and interaction context.
+    pub fn reset(&self) {
+        self.clear_presses();
+        self.client.reset();
+    }
+
+    /// Identify a user without carrying pending presses across identities.
+    pub fn identify(&self, input: impl Into<stateful::Identify>) {
+        self.clear_presses();
+        self.client.identify(input);
+    }
+
+    /// Report a screen and start a new interaction context for it.
+    pub fn screen(&self, screen: impl Into<stateful::Screen>) -> stateful::CaptureOutcome {
+        self.clear_presses();
+        self.client.screen(screen)
+    }
+
+    /// Cancel the most recent pending dead click check. Useful for actions
+    /// such as copying to the clipboard that can succeed with no visible change.
+    pub fn acknowledge_click(&self) {
+        if let Some(observer) = &self.observer {
+            observer.acknowledge();
+        }
+    }
+
+    fn clear_presses(&self) {
+        if let Some(observer) = &self.observer {
+            observer.clear();
         }
     }
 

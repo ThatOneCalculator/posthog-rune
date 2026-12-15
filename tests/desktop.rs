@@ -156,9 +156,14 @@ fn explicit_tracking_is_independent_of_autocapture_and_rerenders() {
 }
 
 #[test]
-fn autocapture_only_reports_public_control_keys_and_roles() {
+fn filtered_autocapture_can_exclude_control_text_and_keep_keys_and_roles() {
     let project = Project::new();
-    let mut rt = desktop(project.options().autocapture(true));
+    let mut rt = desktop(
+        project
+            .options()
+            .autocapture(true)
+            .capture_autocapture_element_text(false),
+    );
     for key in ["opaque-user-id", "input", "disabled-control", "save"] {
         rt.click(key);
     }
@@ -174,7 +179,7 @@ fn autocapture_only_reports_public_control_keys_and_roles() {
     assert_eq!(
         auto["properties"]["$elements"],
         json!([{
-            "tag_name": "button", "attr_id": "save", "attr__role": "button"
+            "tag_name": "button", "attr_id": "save", "attr__id": "save", "attr__role": "button"
         }])
     );
     let wire = json!(events).to_string();

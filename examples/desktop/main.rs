@@ -19,9 +19,14 @@ impl PostHogState for State {
     fn on_flags_changed(&mut self, _: &mut Tx) {
         println!("Editor flag loaded on the UI thread");
     }
+
+    fn on_open_url(&mut self, _: &str, _: &mut Tx) {
+        println!("Link delivered to app");
+    }
 }
 
 fn main() {
+    rune::url_schemes(["notes"]);
     let project = local::LocalProject::start(|event| {
         println!("Received {}", event["event"]);
     });
@@ -29,6 +34,10 @@ fn main() {
         .options()
         .track_lifecycle(true)
         .autocapture(true)
+        .rage_clicks(true)
+        .dead_clicks(true)
+        .heatmaps(true)
+        .deep_link_attribution(true)
         .initial_screen("Drafts")
         .configure(|config| {
             config.flush_at = 1;
@@ -99,7 +108,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .track("document_saved")
                 .on_press(|s: &mut State| s.saves += 1),
         )
-        .child(button("reset", "Reset", 108., false).on_press(|s: &mut State| s.saves = 0));
+        .child(
+            button("reset", "Reset", 108., false)
+                .posthog_label("Reset counter")
+                .on_press(|s: &mut State| s.saves = 0),
+        );
     let consent = row()
         .w_full()
         .items_center()
@@ -129,6 +142,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 108.,
                 false,
             )
+            .ignore_presses()
             .on_press(|s: &mut State| {
                 if s.analytics.is_opt_out() {
                     s.analytics.opt_in();
@@ -153,5 +167,5 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .child(el().w_full().h(1.).fill(color("#dedad2")))
                 .child(consent),
         )
-        .observe_presses(&s.analytics, &["reset"])
+        .observe_all_presses(&s.analytics)
 }

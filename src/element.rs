@@ -1,8 +1,6 @@
-use crate::stateful::Capture;
+use crate::interactions::{IgnoreDead, IgnoreHeatmaps, IgnorePresses, IgnoreRage, PostHogLabel};
 use crate::{Analytics, PostHogState};
-use rune::{AnyPressHandler, El, Pick, PointerButton, Tx};
-use serde_json::json;
-use std::{cell::Cell, rc::Rc};
+use rune::{AnyPressHandler, El, Tx};
 
 /// Analytics helpers for [`El`].
 pub trait PostHogElExt {
@@ -14,11 +12,31 @@ pub trait PostHogElExt {
     /// distinct Rune key. This occupies the element's `on_mount` hook.
     fn track_screen<S: PostHogState>(self, name: &'static str) -> Self;
 
-    /// Attach one passive window-wide pointer observer to a root element.
-    /// Requires [`PostHog::autocapture`](crate::PostHog::autocapture). Only
-    /// primary pointer downs on allowlisted, keyed controls are reported.
-    /// Uses the root's `on_any_press` slot. Keys must be public identifiers.
+    /// Attach one passive observer to the root, without requiring keys.
+    /// Shared by autocapture, rage clicks, dead clicks and heatmap points.
+    /// Each is opt-in. Uses the root's `on_any_press` slot.
+    fn observe_all_presses(self, analytics: &Analytics) -> Self;
+
+    /// Like [`Self::observe_all_presses`], restricted to the listed Rune keys.
+    /// An empty list observes nothing.
     fn observe_presses(self, analytics: &Analytics, keys: &'static [&'static str]) -> Self;
+
+    /// Assign a stable analytics identifier to this control or subtree.
+    /// Kept even when automatic text capture is off. The closest label wins.
+    fn posthog_label(self, label: impl Into<String>) -> Self;
+
+    /// Exclude this subtree from passive press collection. Explicit events
+    /// and replay have their own separate instrumentation and privacy controls.
+    fn ignore_presses(self) -> Self;
+
+    /// Ignore repeated presses in this subtree, e.g. on a quantity stepper.
+    fn ignore_rage_clicks(self) -> Self;
+
+    /// Exclude this subtree from dead click detection.
+    fn ignore_dead_clicks(self) -> Self;
+
+    /// Exclude this subtree from heatmap point collection.
+    fn ignore_heatmaps(self) -> Self;
 }
 
 /// A press handler waiting to be paired with an event name.
@@ -57,54 +75,41 @@ impl PostHogElExt for El {
         })
     }
 
-    fn observe_presses(self, analytics: &Analytics, keys: &'static [&'static str]) -> Self {
-        if !analytics.autocapture || keys.is_empty() {
-            return self;
-        }
-        let analytics = analytics.clone();
-        self.on_any_press_handler(AnyPressHandler::any(move |button, point, tx| {
-            if button != PointerButton::Primary || analytics.is_opt_out() {
-                return;
-            }
-            // Queue both reads in one transaction, before any navigation commits.
-            // Picked provides the interactive hit path, ElementInfo its actual role.
-            let hit = Rc::new(Cell::new(None));
-            let picked = hit.clone();
-            tx.element_at_with_erased(
-                point.window_x,
-                point.window_y,
-                Pick::new().interactive(true),
-                move |_, target, _| picked.set(target),
-            );
-            let analytics = analytics.clone();
-            tx.read_elements_erased(move |_, elements, _| {
-                let Some(hit) = hit.take() else { return };
-                let Some(key) = hit.key().filter(|key| keys.contains(key)) else {
-                    return;
-                };
-                let Some(el) = elements.iter().find(|e| e.path == hit.path()) else {
-                    return;
-                };
-                if !el.inert
-                    && !el.exiting
-                    && matches!(
-                        el.role,
-                        "button" | "checkbox" | "link" | "menuitem" | "radio" | "switch" | "tab"
-                    )
-                {
-                    let mut event = Capture::new("$autocapture");
-                    event
-                        .properties
-                        .insert("$event_type".into(), "pointerdown".into());
-                    event.properties.insert(
-                        "$elements".into(),
-                        json!([{
-                            "tag_name": el.role, "attr_id": key, "attr__role": el.role
-                        }]),
-                    );
-                    analytics.capture(event);
-                }
-            });
-        }))
+    fn observe_all_presses(self, analytics: &Analytics) -> Self {
+        observe(self, analytics, None)
     }
+
+    fn observe_presses(self, analytics: &Analytics, keys: &'static [&'static str]) -> Self {
+        observe(self, analytics, Some(keys))
+    }
+
+    fn posthog_label(self, label: impl Into<String>) -> Self {
+        self.data(PostHogLabel(label.into()))
+    }
+
+    fn ignore_presses(self) -> Self {
+        self.data(IgnorePresses)
+    }
+
+    fn ignore_rage_clicks(self) -> Self {
+        self.data(IgnoreRage)
+    }
+
+    fn ignore_dead_clicks(self) -> Self {
+        self.data(IgnoreDead)
+    }
+
+    fn ignore_heatmaps(self) -> Self {
+        self.data(IgnoreHeatmaps)
+    }
+}
+
+fn observe(root: El, analytics: &Analytics, keys: Option<&'static [&'static str]>) -> El {
+    if analytics.observer.is_none() || matches!(keys, Some([])) {
+        return root;
+    }
+    let analytics = analytics.clone();
+    root.on_any_press_handler(AnyPressHandler::any(move |button, point, tx| {
+        analytics.observe_press(keys, button, point, tx);
+    }))
 }

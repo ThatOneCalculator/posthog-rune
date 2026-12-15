@@ -16,6 +16,8 @@ session-replay = ["posthog/session-replay"]
 posthog = { version = "1.21.1", default-features = false, features = ["stateful"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca", default-features = false }
 serde_json = "1"
+unicode-segmentation = "1"
+url = "2"
 
 [dev-dependencies]
 base64 = "0.23"

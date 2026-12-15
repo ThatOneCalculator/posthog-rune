@@ -3165,6 +3165,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tiny_http",
+ "unicode-segmentation",
+ "url",
 ]
 
 [[package]]

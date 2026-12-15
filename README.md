@@ -18,6 +18,15 @@ queue and a sample feature flag. No account or credentials are needed. Watch
 the terminal while clicking **Save draft** and **Reset**. Pause analytics and
 save again. The counter still changes while event collection is paused.
 
+To try the click collectors, press **Reset** three times quickly while the
+count is zero, then wait three seconds. The server should receive one
+`$rageclick`, a `$dead_click` and three `rune_heatmap` points. On Linux and
+Windows, pass a sample launch link to exercise attribution as well.
+
+```sh
+cargo run --locked --example desktop -- 'notes://draft?utm_source=demo&utm_campaign=launch'
+```
+
 To try masked replay on the demo's synthetic counter, run
 `cargo run --locked --example desktop --features session-replay`. Only event
 names are printed. No screenshots are written to disk by the demo.
@@ -147,16 +156,151 @@ SDK's exposure policy. Call `reload_feature_flags()` to request a refresh.
 Override `PostHogState::on_flags_changed` for additional UI changes or use
 `configure` to register SDK diagnostic callbacks.
 
-## Optional instrumentation
+## Click collection
 
-**Autocapture** requires both `.autocapture(true)` and one observer on the
-window's root element, for example `root.observe_presses(&s.analytics, &["save",
-"reset"])`. It records primary pointer downs on interactive hits whose key
-matches the list and whose role is button, checkbox, link, menuitem, radio,
-switch or tab. Use only public, stable keys. The `$autocapture` event contains
-the event type, key and role alongside SDK context. Labels, text, paths and
-coordinates are omitted. A pointer down can precede a cancelled click. Use
-explicit tracking for completed activations, including keyboard activation.
+Each collector is off by default and works independently. Enable the ones
+you need and attach **one** passive observer to the full-window root.
+
+```rust
+let options = PostHog::new(token)
+    .autocapture(true)
+    .rage_clicks(true)
+    .dead_clicks(true)
+    .heatmaps(true);
+
+// In your Rune view, after building the root element
+root.observe_all_presses(&s.analytics)
+```
+
+The observer records primary pointer downs. These can include a press
+that is later cancelled. Use `.track(...)` for completed activations,
+including keyboard input. Interactive controls can be unkeyed. To limit
+observation to specific keys, use
+`root.observe_presses(&s.analytics, &["save", "reset"])` instead. An empty
+list observes nothing. Rage clicks, dead clicks and heatmaps also recognize
+a named passive group or image when there is no interactive target.
+
+| Option | Event | When it fires |
+| --- | --- | --- |
+| `autocapture(true)` | `$autocapture` | Each matching interactive control |
+| `rage_clicks(true)` | `$rageclick` | Once on the third consecutive press on the same target in the same window, each within one second and 30 logical points of the previous press (Manhattan distance) |
+| `dead_clicks(true)` | `$dead_click` | The latest unmodified press in the main window has no observed UI response after three seconds |
+| `heatmaps(true)` | `rune_heatmap` | One normalized point per matching press |
+
+### Control text and labels
+
+Like the [iOS SDK](https://posthog.com/docs/libraries/ios#posthogconfigcaptureautocaptureelementtext),
+**control text is on by default** once you enable a collector. All four
+events include the target role and available metadata in `$elements`.
+Only `rune_heatmap` includes coordinates.
+
+- `$el_text` contains the control's text, including ordinary input values,
+  or the first visible direct text child, such as a button title. Rune
+  samples the presented frame at press time. Whitespace is normalized and
+  text longer than 255 characters is shortened with an ellipsis.
+- `.posthog_label("Save draft")` assigns a developer label. The nearest
+  such label wins, followed by the control's `.test_id(...)`. These supply
+  both the identifier and `attr__aria-label`, following the
+  [SwiftUI identifier convention](https://github.com/PostHog/posthog-ios/blob/42bb10d1e53548c399c23a610b7b867247bef33e/PostHog/Autocapture/SwiftUITapAutocapture.swift#L188-L207).
+  A Rune key supplies a fallback identifier only. The adapter keeps
+  accessibility descriptions and internal element paths out of the payload.
+- Set `.capture_autocapture_element_text(false)` on `PostHog` to omit
+  control text and values across all four collectors. Developer labels,
+  test IDs and keys remain eligible. Use stable identifiers.
+
+Secure text inputs, inert or exiting elements and subtrees marked with
+`ph-no-capture` in their accessibility label or test ID are skipped.
+
+Use `.ignore_presses()` on a subtree to exclude it from all four passive
+collectors. Put it on the whole control to exclude its title as well.
+For finer control, use `.ignore_rage_clicks()` on a stepper,
+`.ignore_dead_clicks()` on a copy button or `.ignore_heatmaps()` on a control.
+These exclusions leave explicit events and replay unchanged.
+
+### Dead click detection
+
+Rune's shared timer schedules a UI-thread check of the presented element
+tree at the deadline. For delays of at least 500 ms, it also checks after
+250 ms. The adapter compares a local fingerprint of the layout, structure,
+focus, selection state, scrolling and displayed text. Hover and press styles
+are ignored. Neither the tree nor its fingerprint is sent. A new press,
+screen change, identification, reset or opt-out cancels the previous check.
+Set `.dead_click_timeout(duration)` to adjust the delay (50 ms to 60 s).
+
+This is a heuristic. A change elsewhere in the window can hide a dead click,
+and a short-lived response can disappear before the check. Call
+`s.analytics.acknowledge_click()` in the handler for successful actions
+without lasting visual feedback. Use the `Analytics` methods for identity,
+screen and consent changes so the adapter can clear its pending observations.
+
+### Heatmap points
+
+`rune_heatmap` is a custom analytics event for querying or building a viewer.
+It does not populate PostHog's [web heatmaps](https://posthog.com/docs/toolbar/heatmaps).
+Group by screen and `rune_key`, then bucket the coordinates and count events.
+
+| Properties | Meaning |
+| --- | --- |
+| `rune_key`, `rune_role` | Developer identifier if available and accessibility role |
+| `rune_x`, `rune_y` | Position in the observer root, from 0 to 1 |
+| `rune_target_x`, `rune_target_y` | Position within the target, from 0 to 1 |
+| `rune_width`, `rune_height`, `rune_scale` | Root size in logical points and device pixels per point |
+| `rune_target_width`, `rune_target_height` | Drawn target size in logical points |
+| `rune_scroll_x`, `rune_scroll_y` | Combined scroll offsets affecting the target, in logical points |
+
+Coordinates start at the top left and are rounded to the nearest thousandth.
+No mouse movement, keystrokes or screenshots are collected by this option.
+
+## Deep link attribution
+
+Enable `.deep_link_attribution(true)` to capture `Deep Link Opened` on
+Rune's `on_open_url` hook. Your app still registers its URL scheme with the
+OS. Use `rune::url_schemes(["notes"])` at startup to restrict launch arguments
+to your app's scheme on Windows and Linux.
+
+The adapter forwards the original URL to `PostHogState::on_open_url` even
+if parsing or collection is skipped. Validate the link before acting on it.
+If your app owns the hook, install it **after** `.posthog(...)` and call
+the helper once, after checking the link.
+
+```rust
+app.posthog(options.deep_link_attribution(true))
+    .on_open_url(|s, url, tx| {
+        if is_allowed_link(url) {
+            s.analytics.capture_deep_link(url);
+            route(s, url, tx);
+        }
+    })
+    .run();
+```
+
+As in [PostHog for iOS](https://github.com/PostHog/posthog-ios/blob/42bb10d1e53548c399c23a610b7b867247bef33e/PostHog/AppLifeCycle/PostHogDeepLinkHelper.swift#L16-L28),
+**the open event contains the full URL** in `url`, including the query
+and fragment. This can include login codes and tokens. Use `before_send`
+to redact `url` or drop sensitive opens. Automatic collection runs before
+the state routing callback.
+
+Rune supplies no referrer. When you have one, call
+`analytics.capture_deep_link_with_referrer(url, source)` from your own hook
+in place of `capture_deep_link`. The event includes `$referrer` and, for a
+referring URL with a host, `$referring_domain`.
+
+Only the five campaign fields carry forward to future events. Rune extracts
+the first nonempty decoded value for each of `utm_source`, `utm_medium`,
+`utm_campaign`, `utm_term` and `utm_content`. Other query parameters stay
+inside `url`.
+
+The first accepted campaign supplies `$initial_utm_*`. Each new campaign
+replaces all current `utm_*` fields together. A link with no valid tags
+leaves the saved campaign unchanged. SDK storage preserves the two sets
+across restarts until `reset()`. Identification adds them to `$set_once`
+and `$set` when person processing is enabled, preserving caller-supplied
+properties. Disabling attribution suppresses the stored tags on new events.
+If you filter campaign data in `before_send`, check both initial and current
+fields, including their copies in the person properties. Dropping the link
+event prevents it from updating the stored campaign.
+
+## Optional instrumentation
 
 **Panic reporting** requires `.track_panics(true)`. It enables Rune's recovery
 UI and sends a handled `$exception` with phase, occurrence count and repeat
@@ -200,11 +344,13 @@ disable its automatic option or register your combined handler afterward.
 | --- | --- | --- |
 | `reactive_flags(true)` by default | `on_ready` | Subscribe once via `watch_flags` |
 | `initial_screen(name)` | `on_ready` | Send the named screen per native creation |
+| `dead_clicks(true)` | `on_ready` | Connect the timer to the main window via `watch_dead_clicks` |
+| `deep_link_attribution(true)` | `on_open_url` | Capture the campaign then call `PostHogState::on_open_url` |
 | `track_lifecycle(true)` | `on_ready`, `on_focus`, `on_visibility`, `on_quit` | Opened, focused or blurred, foregrounded or backgrounded, quit |
 | `track_panics(true)` | `on_panic` | Enable Rune recovery and call `report_panic` |
 | `shutdown_timeout(duration)` | `on_quit_cleanup` | Two seconds by default, zero skips registration |
 | `session_replay(replay)` | `on_frame_drawn` | Sample the configured public subtree |
-| `observe_presses` and `track_screen` | Element `on_any_press` and `on_mount` | One observer per window and one mount handler per route |
+| `observe_all_presses` or `observe_presses`, and `track_screen` | Element `on_any_press` and `on_mount` | One observer per window and one mount handler per route |
 
 For example, preserve an app's existing quit work by combining it explicitly.
 
@@ -219,8 +365,9 @@ app.posthog(options.track_lifecycle(true))
 
 The lifecycle helpers `ready`, `focus_changed` and `visibility_changed` are
 also available for combined hooks. A custom `on_ready` must arrange its own
-flag subscription and initial screen if needed. Visibility drives automatic
-session backgrounding. Rune may hide the app during interactive cleanup.
+flag subscription, dead click checks and initial screen if needed.
+Visibility drives automatic session backgrounding. Rune may hide the app
+during interactive cleanup.
 Shutdown runs off the UI thread and can time out. Rune skips its cleanup
 barrier at OS session end, so last-event delivery is best effort.
 

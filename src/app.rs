@@ -1,5 +1,5 @@
 use crate::stateful::{Capture, Client, FeatureFlagsSubscription};
-use crate::{Analytics, PostHog};
+use crate::{Analytics, Observer, PostHog};
 use rune::{App, AppHandle, PanicReport, QuitCleanup, Tx};
 use serde_json::json;
 use std::sync::Arc;
@@ -14,6 +14,11 @@ pub trait PostHogState: 'static {
     /// The view will rebuild even if you leave this empty. Read current values
     /// with [`Analytics::flag`], including if the user changed in the meantime.
     fn on_flags_changed(&mut self, _tx: &mut Tx) {}
+
+    /// Route the original, untrusted URL after optional campaign capture.
+    /// Called even when opted out or parsing fails. Requires
+    /// [`PostHog::deep_link_attribution`] and the adapter's URL hook.
+    fn on_open_url(&mut self, _url: &str, _tx: &mut Tx) {}
 }
 
 impl PostHogState for Analytics {
@@ -31,7 +36,16 @@ pub trait PostHogAppExt: Sized {
 }
 
 impl<S: PostHogState> PostHogAppExt for App<S> {
-    fn posthog(mut self, options: PostHog) -> Self {
+    fn posthog(mut self, mut options: PostHog) -> Self {
+        if options.deep_links {
+            self = self.on_open_url(|s, url, tx| {
+                s.analytics().capture_deep_link(url);
+                s.on_open_url(url, tx);
+            });
+        }
+        let attribution = options
+            .deep_links
+            .then(|| options.attribution.install(&mut options.config));
         let timeout = options.config.shutdown_timeout;
         let client = Arc::new(Client::init_blocking(options.config));
         if client.is_disabled() {
@@ -39,7 +53,8 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
         }
         let analytics = Analytics {
             client,
-            autocapture: options.autocapture,
+            observer: Observer::new(options.presses),
+            attribution,
         };
         let installed = analytics.clone();
         self.handle().update(move |s, _| *s.analytics() = installed);
@@ -62,10 +77,19 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
         if let Some(replay) = options.replay {
             self = replay.install(self, &analytics);
         }
-        if options.lifecycle || options.initial_screen.is_some() || options.reactive_flags {
+        if options.lifecycle
+            || options.initial_screen.is_some()
+            || options.reactive_flags
+            || options.presses.dead
+        {
             let mut flags = options.reactive_flags.then(|| self.handle());
+            let mut checks = options.presses.dead.then(|| self.handle());
             self = self.on_ready(move |_| {
                 // Native windows may be recreated. Subscribe once for the whole app.
+                analytics.clear_presses();
+                if let Some(handle) = checks.take() {
+                    analytics.watch_dead_clicks(handle);
+                }
                 if let Some(handle) = flags.take() {
                     analytics.watch_flags(handle);
                 }
@@ -98,6 +122,9 @@ impl Analytics {
 
     /// Record a focus transition without treating loss of focus as invisibility.
     pub fn focus_changed(&self, focused: bool) {
+        if !focused {
+            self.clear_presses();
+        }
         self.capture(if focused {
             "Application Focused"
         } else {
@@ -107,6 +134,9 @@ impl Analytics {
 
     /// Record a visibility transition and update automatic session handling.
     pub fn visibility_changed(&self, visible: bool) {
+        if !visible {
+            self.clear_presses();
+        }
         self.set_app_in_background(!visible);
         self.capture(if visible {
             "Application Foregrounded"
@@ -117,6 +147,7 @@ impl Analytics {
 
     /// Record an accepted quit before cleanup closes SDK admission.
     pub fn quitting(&self) {
+        self.clear_presses();
         self.capture("Application Quit");
     }
 
@@ -150,6 +181,7 @@ impl Analytics {
     /// barrier have deadlines. Dropping the token also releases the barrier
     /// if the OS cannot start the worker.
     pub fn shutdown_on_quit(&self, cleanup: QuitCleanup) {
+        self.clear_presses();
         let client = self.client.clone();
         let _ = std::thread::Builder::new()
             .name("posthog-rune-shutdown".into())
