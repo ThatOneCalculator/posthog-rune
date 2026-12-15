@@ -1,0 +1,104 @@
+# PostHog for Rune, JavaScript and iOS
+
+Rune covers custom events, identity, sessions, consent and feature flags. The
+largest differences are in automatic interaction tracking, replay, crash
+reporting and built-in UI such as surveys.
+
+This compares [posthog-rune 0.1.0](../Cargo.toml) with the documented
+[JavaScript web SDK](https://posthog.com/docs/libraries/js) and
+[iOS SDK](https://posthog.com/docs/libraries/ios) as of December 15, 2026.
+It describes available features. Some require enabling a project setting,
+SDK option or extension. **—** means no built-in equivalent was found in
+this crate or the linked SDK documentation.
+
+In the Rune column, **SDK** means the [stateful Rust client](https://github.com/PostHog/posthog-rs)
+resolved to version 1.21.1 in [Cargo.lock](../Cargo.lock). The
+[`Analytics` handle](../src/lib.rs) exposes that client directly.
+**Rune** marks behavior added by the adapter.
+
+Installing `.posthog(...)` enables reactive flag updates and bounded quit
+cleanup by default. Lifecycle events, screen names, interaction tracking,
+panic reports and replay each require explicit setup in the app.
+
+## Events, identity and delivery
+
+| Feature | posthog-rune | [JavaScript web](https://posthog.com/docs/libraries/js/usage) | [iOS](https://posthog.com/docs/libraries/ios) |
+| --- | --- | --- | --- |
+| Custom events with properties | SDK · `capture` | `capture` | `capture` |
+| Anonymous identity, identify, alias and reset | SDK · Yes | Yes | Yes |
+| Person properties and profile controls | SDK · Yes | Yes | Yes |
+| Group analytics | SDK · `group`, `group_identify` | `group` | `group` |
+| Properties shared across events | SDK · `register`, `unregister` | Also supports session-only properties | `register`, `unregister` |
+| Session management | SDK · Automatic or manual, optional continuity after restart | Automatic, shared across subdomains with default storage | Automatic, also explicit start and end |
+| Consent | SDK · Saved opt-in or opt-out, configurable default | Opt-in, opt-out and [cookieless mode](https://posthog.com/docs/libraries/js/1.x.x) | Saved opt-in or opt-out, configurable default |
+| Edit or drop events before sending | SDK · `before_send` | `before_send` | `setBeforeSend` |
+| Analytics state | SDK · App data directory, custom directory or memory | [Browser storage](https://posthog.com/docs/libraries/js/persistence) or memory | Device storage, optional shared app group |
+| Batching and offline events | SDK · Disk queue survives restarts by default | In-memory [batches](https://github.com/PostHog/posthog-js/blob/main/packages/browser/src/request-queue.ts) and [retries](https://github.com/PostHog/posthog-js/blob/main/packages/browser/src/retry-queue.ts) | Disk queue survives restarts |
+| Delivery on exit | Rune · Interactive quit waits up to 2 seconds by default | Beacon transport for page unload | `close()` initiates delivery and returns immediately |
+| Custom ingestion host | SDK · `host` | `api_host` | `host` |
+
+**Consent in Rune.** Opting out stops new events. Previously queued events
+can still be sent, and the SDK can still request flags and project settings.
+Defer initialization if the app must stay offline until consent. `reset()`
+clears the saved choice and restores the configured default.
+[See the setup guide](../README.md#events-identity-and-consent).
+
+## Screens and interactions
+
+| Feature | posthog-rune | [JavaScript web](https://posthog.com/docs/libraries/js/1.x.x) | [iOS](https://posthog.com/docs/libraries/ios) |
+| --- | --- | --- | --- |
+| Lifecycle | Rune · Opt-in open, focus, blur, foreground, background and quit | Page views and page leaves | Install, update, open and foreground/background by default |
+| Screen or page navigation | Rune · Named initial screen, keyed route mounts or SDK `screen` | Automatic page views, optional history changes, manual events | Automatic UIKit screens, SwiftUI view modifier or manual `screen` |
+| Named action events | Rune · `.track(...).on_press(...)` after a handler returns | Call `capture` in a handler | Call `capture` in a handler |
+| Interaction autocapture | Rune · Opt-in primary pointer downs on allowlisted keys and roles | DOM clicks and form interactions | Opt-in UIKit controls and SwiftUI taps |
+| Rage clicks or repeated taps | — | Yes | Yes |
+| Dead clicks and heatmaps | — | [Both available](https://posthog.com/docs/libraries/js) | — |
+| Entry attribution | App supplies properties | Referrer and campaign parameters | Deep link APIs and SwiftUI listener |
+| Push subscriptions and opens | — | — | [APNs token registration and notification opens](https://posthog.com/docs/workflows/push) |
+
+**Choosing a Rune event.** Use [`observe_presses`](../src/element.rs) for
+pointer activity. Its control metadata contains only key and role. A user
+can still cancel the click. Use `.track(...)` for activations, including
+keyboard input. If saving a file is asynchronous, capture the success event
+when the save finishes.
+
+## Flags and experiments
+
+| Feature | posthog-rune | [JavaScript web](https://posthog.com/docs/libraries/js/usage) | [iOS](https://posthog.com/docs/feature-flags/installation/ios) |
+| --- | --- | --- | --- |
+| Boolean flags, variants and JSON payloads | SDK · Yes | Yes | Yes |
+| Bootstrap values and refresh | SDK · Bootstrap, persisted cache and reload | Bootstrap and reload | Bootstrap and reload |
+| Update UI when flags load | Rune · `AppHandle::update` and optional `on_flags_changed` | `onFeatureFlags` callback | [Main-thread callback](https://posthog.com/docs/libraries/ios) |
+| Person and group targeting properties | SDK · Yes | Yes | Yes |
+| Read without recording exposure | Rune · `analytics.flag(key)` | `send_event: false` | `sendFeatureFlagEvent: false` |
+| [A/B experiments](https://posthog.com/docs/experiments/installation) | SDK · Flag variants, exposure events and custom goals | Flag variants and web experiments | Flag variants and events |
+| Early access enrollment API | — | [List features and change enrollment](https://posthog.com/docs/libraries/js/1.x.x) | — |
+
+**Counting exposures in Rune.** Read `flag(key)` while rendering. When a
+user actually encounters a feature, use `feature_flag(key).get()` to apply
+the SDK's exposure policy. Rebuilding a view with the silent helper alone
+will never record an experiment exposure. [See reactive flags](../README.md#reactive-flags).
+
+## Replay, diagnostics and in-app UI
+
+| Feature | posthog-rune | [JavaScript web](https://posthog.com/docs/libraries/js) | [iOS](https://posthog.com/docs/libraries/ios) |
+| --- | --- | --- | --- |
+| Session replay | Rune · Experimental screenshots of one fixed-size, keyed subtree | [DOM recording](https://posthog.com/docs/session-replay/installation/web) | [Native screenshots](https://posthog.com/docs/session-replay/installation/ios) |
+| Replay privacy | Rune · Exclude everything outside the subtree, explicitly mask rectangles inside | [Input masking and selector-based controls](https://posthog.com/docs/session-replay/privacy) | Masks text, inputs and images by default |
+| Replay interaction and diagnostic data | Rune · Frames only | Pointer activity, optional console and network data | Touches, network telemetry and optional logs |
+| Recording controls | SDK · Start, stop and active state | Start and stop | Start and stop |
+| Error tracking | Rune · Opt-in handled exceptions for recovered panics, without payload or stack | [Manual exceptions and automatic browser errors](https://posthog.com/docs/libraries/js/usage) | Manual exceptions and crash autocapture |
+| Structured log ingestion | — | Logger and `captureLog` | Logger and `captureLog` |
+| Automatic tracing headers | — | [Configured request hosts](https://posthog.com/docs/libraries/js/config) | Configured `URLSession` hosts |
+| Web Vitals | — | Yes | — |
+| Surveys | — | Popovers and custom UI | Standard mobile UI or custom delegate |
+| Product tours | — | [Web tours](https://posthog.com/docs/libraries/js/1.x.x) | — |
+| Toolbar and support widget | — | Web extensions | — |
+| Dedicated AI event queue | — | — | `captureAi` |
+
+**Replay in Rune.** The [recorder](../src/replay.rs) requires the
+`session-replay` Cargo feature, an explicit target, consent and project
+permission. Use a dedicated public subtree. Its isolated render can reveal
+descendants usually covered by an overlay. There is no automatic detection
+of sensitive inputs. The [Rust recorder](https://github.com/PostHog/posthog-rs#screenshot-replay)
+keeps frames in memory, separate from the durable analytics event queue.

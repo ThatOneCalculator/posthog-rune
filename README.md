@@ -5,6 +5,8 @@ independent integration uses the [official Rust SDK](https://github.com/PostHog/
 with its `stateful` feature. The SDK owns identity, consent, sessions, flag
 caching, persistence and delivery. The adapter connects those to the Rune UI.
 
+[Compare features with PostHog for JavaScript and iOS](docs/feature-comparison.md)
+
 ## Try it locally
 
 ```sh
