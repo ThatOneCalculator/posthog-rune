@@ -273,6 +273,73 @@ fn heatmap_uses_logical_root_and_target_fractions_with_target_metadata() {
 }
 
 #[test]
+fn demo_viewer_only_serves_delivered_heatmap_coordinates_and_identifiers() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let local = support::LocalProject::start(|_| {});
+    let mut rt = desktop(
+        local
+            .options()
+            .initial_screen("Drafts")
+            .autocapture(true)
+            .heatmaps(true)
+            .deep_link_attribution(true),
+    );
+    rt.state
+        .analytics
+        .capture_deep_link("notes://draft?utm_source=PRIVATE");
+    press(&mut rt, 40., 48.);
+    rt.state.analytics.opt_out();
+    rt.click("idle");
+    rt.state.analytics.flush_blocking();
+
+    let origin = local.origin();
+    let address = origin.strip_prefix("http://").unwrap();
+    let get = |path: &str, host: &str| {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        write!(
+            stream,
+            "GET /heatmap/{path} HTTP/1.0\r\nHost: {host}\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    };
+    assert!(get("?live", address).contains("viewer.js"));
+    let result = get("points", address);
+    let (_, body) = result.split_once("\r\n\r\n").unwrap();
+    let data: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(data["total"], 1);
+    let point = &data["results"][0];
+    assert_eq!(point["$screen_name"], "Drafts");
+    assert_eq!(point["rune_key"], "change");
+    assert_eq!(point["rune_x"], 0.125);
+    assert_eq!(point["rune_target_y"], 0.5);
+    for excluded in ["$elements", "distinct_id", "Save document", "PRIVATE"] {
+        assert!(!body.contains(excluded));
+    }
+    assert!(
+        get("points?after=1", address)
+            .lines()
+            .next()
+            .unwrap()
+            .contains("204")
+    );
+    assert!(
+        get("points", "example.com")
+            .lines()
+            .next()
+            .unwrap()
+            .contains("403")
+    );
+}
+
+#[test]
 fn dead_click_timer_checks_an_idle_ui_and_coalesces_repeated_presses() {
     let project = Project::new();
     let mut rt = desktop(

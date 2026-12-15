@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Heatmaps · posthog-rune</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="drafts.js"></script>
+    <script defer src="model.js"></script>
+    <script defer src="viewer.js"></script>
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="upload" viewBox="0 0 24 24">
+        <path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 15V3m-5 5 5-5 5 5" />
+      </symbol>
+      <symbol id="download" viewBox="0 0 24 24">
+        <path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12m-5-5 5 5 5-5" />
+      </symbol>
+      <symbol id="photo" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <circle cx="9" cy="9" r="2" />
+        <path d="m4 19 5-5 3 3 5-6 4 4" />
+      </symbol>
+      <symbol id="window" viewBox="0 0 24 24">
+        <rect x="2" y="4" width="20" height="16" rx="3" />
+        <path d="M2 9h20" />
+      </symbol>
+      <symbol id="control" viewBox="0 0 24 24">
+        <path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6" />
+        <circle cx="12" cy="12" r="3" />
+      </symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+      <symbol id="flame" viewBox="0 0 24 24">
+        <path d="M13 2c-1 5-9 7-9 13a8 8 0 0 0 16 0c0-2-1-4-2-5l-2 2c.5-5-1-8-3-10Z" />
+        <path d="M12 14c2 2 3 3 3 5a3 3 0 0 1-6 0c0-2 2-3 3-5Z" />
+      </symbol>
+      <symbol id="dots" viewBox="0 0 24 24">
+        <circle cx="6" cy="8" r="2" />
+        <circle cx="16" cy="5" r="2" />
+        <circle cx="18" cy="16" r="2" />
+        <circle cx="9" cy="19" r="2" />
+        <circle cx="12" cy="12" r="1" />
+      </symbol>
+      <symbol id="db" viewBox="0 0 24 24">
+        <ellipse cx="12" cy="5" rx="8" ry="3" />
+        <path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0" />
+      </symbol>
+      <symbol id="lock" viewBox="0 0 24 24">
+        <rect x="5" y="10" width="14" height="11" rx="2" />
+        <path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2" />
+      </symbol>
+      <symbol id="cursor" viewBox="0 0 24 24"><path d="M3 3l7 18 3-8 8-3Z" /></symbol>
+    </svg>
+    <header>
+      <div class="wrap top">
+        <div class="brand">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="9" fill="#242326" />
+            <path d="M6 26 17 7h6L12 26Z" fill="#ffcc4d" />
+            <path d="m15 26 8-14 3 5-5 9Z" fill="#ff892d" />
+            <path d="m24 26 3.5-6 3.5 6Z" fill="#ff5129" />
+          </svg>
+          <span>posthog-rune</span><span class="slash">/</span>
+          <h1>Heatmaps</h1>
+        </div>
+        <div class="actions">
+          <button id="import">
+            <svg><use href="#upload" /></svg>Import data
+          </button>
+          <button class="primary" id="export">
+            <svg><use href="#download" /></svg>Export PNG
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="statusline">
+        <div class="status">
+          <span class="badge" id="source">Sample data</span><span id="filename"></span>
+          <button hidden id="pause" class="plain">Pause</button>
+        </div>
+        <button class="plain" id="sql">
+          <svg><use href="#db" /></svg>Get PostHog data
+        </button>
+      </div>
+      <div id="warning" role="status" hidden></div>
+      <div class="workspace">
+        <section class="chart card" aria-label="Heatmap">
+          <div class="chartbar">
+            <div class="selectors">
+              <label class="select screen"
+                ><svg><use href="#window" /></svg
+                ><select id="screen" aria-label="Screen"></select
+                ><svg><use href="#down" /></svg
+              ></label>
+              <label class="select"
+                ><select id="size" aria-label="Window size in logical points"></select
+                ><svg><use href="#down" /></svg
+              ></label>
+              <label class="select" id="offsetWrap" hidden
+                ><select id="offset" aria-label="Scroll offset in logical points"></select
+                ><svg><use href="#down" /></svg
+              ></label>
+            </div>
+            <div class="tabs">
+              <button id="whole" aria-pressed="true">
+                <svg><use href="#window" /></svg>Window
+              </button>
+              <button id="local" aria-pressed="false" title="Inspect a named control in its own coordinates">
+                <svg><use href="#control" /></svg>Control
+              </button>
+            </div>
+          </div>
+          <div id="stage">
+            <div id="surface">
+              <canvas id="map" aria-label="Press density"></canvas>
+              <div id="probe" hidden></div>
+            </div>
+            <div id="tip" hidden></div>
+            <div id="waiting" hidden>Press Save draft or Reset in the Rune window to start.</div>
+          </div>
+          <div class="chartfoot">
+            <div id="legend" title="Density relative to the busiest spot in the current view">
+              Low <span class="spectrum"></span> High
+            </div>
+            <span id="dotLegend" hidden><i></i> Press locations</span>
+            <div class="mono" id="coordinates">Top-left origin</div>
+            <div class="backdrop">
+              <button class="plain" id="image">
+                <svg><use href="#photo" /></svg><span id="imageLabel">Add screenshot</span>
+              </button>
+              <button class="plain icon" id="remove" aria-label="Remove screenshot" title="Remove screenshot">
+                <svg><use href="#close" /></svg>
+              </button>
+            </div>
+          </div>
+        </section>
+        <aside class="card">
+          <div class="summary">
+            <div class="eyebrow">
+              <svg><use href="#cursor" /></svg>Visible presses
+            </div>
+            <div id="count" aria-live="polite">0</div>
+            <div id="caption"></div>
+          </div>
+          <section class="ranking">
+            <div class="row">
+              <h2>Controls <span id="controlsCount"></span></h2>
+              <button class="plain" id="clear" hidden>Show all</button>
+            </div>
+            <input
+              type="search"
+              id="search"
+              aria-label="Find a control"
+              placeholder="Find a control"
+              hidden
+            />
+            <div id="targets"></div>
+            <label class="row" id="localWrap" hidden
+              >Control size<select id="localSize" aria-label="Control size in logical points"></select
+            ></label>
+          </section>
+          <section class="settings">
+            <div class="row">
+              <h2>Appearance</h2>
+              <button id="reset" class="plain">Reset</button>
+            </div>
+            <div class="tabs">
+              <button id="density" aria-pressed="true">
+                <svg><use href="#flame" /></svg>Density
+              </button>
+              <button id="points" aria-pressed="false">
+                <svg><use href="#dots" /></svg>Points
+              </button>
+            </div>
+            <label class="slider"
+              ><span class="row"
+                ><span id="radiusLabel">Radius</span><output for="radius" id="rval"></output
+              ></span>
+              <input id="radius" type="range" min="1" max="100" value="38"
+            /></label>
+            <label class="slider"
+              ><span class="row">Opacity<output for="opacity" id="oval"></output></span>
+              <input id="opacity" type="range" min="0" max="100" value="82"
+            /></label>
+          </section>
+        </aside>
+      </div>
+      <footer>
+        <span
+          ><svg><use href="#lock" /></svg>Files stay on this device</span
+        >
+        <button class="plain" id="save">
+          <svg><use href="#download" /></svg>Save data
+        </button>
+      </footer>
+    </main>
+    <dialog id="importer" aria-labelledby="modalTitle">
+      <div class="row">
+        <h2 id="modalTitle">Import heatmap data</h2>
+        <button class="plain icon" id="dismiss" aria-label="Close">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <button id="choose" class="drop">
+        <svg><use href="#upload" /></svg>Choose a file or drop it here
+        <small>CSV, JSON or JSONL · rune_heatmap events</small>
+      </button>
+      <details id="instructions">
+        <summary>Export from PostHog</summary>
+        <p>
+          Run this query in the SQL editor and download the result as CSV. Adjust the dates or split the
+          window if you hit the row limit.
+        </p>
+        <pre id="query" tabindex="0">
+SELECT
+  properties.$screen_name AS screen,
+  properties.rune_key AS rune_key,
+  properties.rune_role AS rune_role,
+  properties.rune_width AS rune_width,
+  properties.rune_height AS rune_height,
+  properties.rune_x AS rune_x,
+  properties.rune_y AS rune_y,
+  properties.rune_target_width AS rune_target_width,
+  properties.rune_target_height AS rune_target_height,
+  properties.rune_target_x AS rune_target_x,
+  properties.rune_target_y AS rune_target_y,
+  properties.rune_scroll_x AS rune_scroll_x,
+  properties.rune_scroll_y AS rune_scroll_y,
+  count() AS count
+FROM events
+WHERE event = 'rune_heatmap'
+  AND timestamp >= now() - INTERVAL 30 DAY
+GROUP BY screen, rune_key, rune_role,
+  rune_width, rune_height, rune_x, rune_y,
+  rune_target_width, rune_target_height,
+  rune_target_x, rune_target_y,
+  rune_scroll_x, rune_scroll_y
+ORDER BY count DESC
+LIMIT 50000</pre
+        >
+        <button id="copy">Copy SQL</button>
+      </details>
+      <div class="row">
+        <button id="sample">Load sample</button><button id="resume" hidden>Return to live demo</button>
+      </div>
+      <p id="error" role="alert" hidden></p>
+    </dialog>
+    <input type="file" id="dataFile" hidden accept=".json,.csv,.jsonl,.ndjson" />
+    <input type="file" id="imageFile" hidden accept="image/png,image/jpeg,image/webp" />
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

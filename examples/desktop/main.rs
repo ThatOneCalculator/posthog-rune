@@ -30,6 +30,7 @@ fn main() {
     let project = local::LocalProject::start(|event| {
         println!("Received {}", event["event"]);
     });
+    println!("Live heatmap at {}/heatmap/?live", project.origin());
     let options = project
         .options()
         .track_lifecycle(true)

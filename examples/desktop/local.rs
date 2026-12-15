@@ -7,6 +7,9 @@ use posthog_rune::stateful::Persistence;
 use serde_json::{Value, json};
 use tiny_http::{Response, Server};
 
+#[path = "heatmap.rs"]
+mod heatmap;
+
 /// In-memory PostHog endpoints for the demo and integration tests.
 pub struct LocalProject {
     server: Arc<Server>,
@@ -18,7 +21,12 @@ impl LocalProject {
         let server = Arc::new(Server::http(("127.0.0.1", 0)).unwrap());
         let listener = server.clone();
         let worker = thread::spawn(move || {
+            let mut viewer = heatmap::Viewer::default();
             for mut req in listener.incoming_requests() {
+                if req.url().starts_with("/heatmap/") {
+                    viewer.serve(req, &listener.server_addr().to_string());
+                    continue;
+                }
                 let body = match req.url().split('?').next().unwrap() {
                     "/array/phc_test/config" => json!({
                         "hasFeatureFlags": true, "sessionRecording": {"enabled": true}
@@ -30,6 +38,7 @@ impl LocalProject {
                         for event in body["batch"].as_array().unwrap() {
                             response["results"][event["uuid"].as_str().unwrap()] =
                                 json!({"result": "ok"});
+                            viewer.record(event);
                             receive(event.clone());
                         }
                         response
@@ -41,7 +50,10 @@ impl LocalProject {
                         }
                         json!({})
                     }
-                    path => panic!("unexpected SDK endpoint {path}"),
+                    _ => {
+                        let _ = req.respond(Response::empty(404));
+                        continue;
+                    }
                 };
                 let _ = req.respond(Response::from_string(body.to_string()));
             }
@@ -52,9 +64,13 @@ impl LocalProject {
         }
     }
 
+    pub fn origin(&self) -> String {
+        format!("http://{}", self.server.server_addr())
+    }
+
     pub fn options(&self) -> PostHog {
         PostHog::new("phc_test")
-            .host(format!("http://{}", self.server.server_addr()))
+            .host(self.origin())
             .configure(|cfg| {
                 cfg.persistence = Persistence::Memory;
                 cfg.capture_compression = None;
