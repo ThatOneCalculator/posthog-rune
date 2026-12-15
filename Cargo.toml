@@ -1,0 +1,40 @@
+[package]
+name = "posthog-rune"
+version = "0.1.0"
+edition = "2024"
+description = "PostHog analytics and feature flags for native Rune applications"
+repository = "https://github.com/OvertakeWin/posthog-rune"
+publish = false
+
+[features]
+default = ["tls"]
+tls = ["posthog/tls"]
+tls-no-provider = ["posthog/tls-no-provider"]
+session-replay = ["posthog/session-replay"]
+
+[dependencies]
+posthog = { version = "1.21.1", default-features = false, features = ["stateful"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca", default-features = false }
+serde_json = "1"
+
+[dev-dependencies]
+base64 = "0.23"
+jpeg-decoder = { version = "0.3", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+tempfile = "3"
+tiny_http = "0.12"
+
+# Cargo only applies these patches at the root of the consuming workspace.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+
+[profile.dev]
+debug = 0
