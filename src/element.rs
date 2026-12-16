@@ -4,6 +4,15 @@ use rune::{AnyPressHandler, El, Tx};
 
 /// Analytics helpers for [`El`].
 pub trait PostHogElExt {
+    /// Mount the native Previews and Coming soon panel on the app's root.
+    /// Call [`Analytics::show_early_access_features`] to open it.
+    #[cfg(feature = "early-access")]
+    fn with_early_access_features<S: PostHogState>(
+        self,
+        cx: &rune::Cx<S>,
+        analytics: &Analytics,
+    ) -> Self;
+
     /// Mount the app's native survey popover on the full-window root.
     /// Call on one root per app. This does not fetch or display a survey
     /// until [`Analytics::show_survey`] receives an explicit trigger.
@@ -107,6 +116,15 @@ impl Tracked {
 }
 
 impl PostHogElExt for El {
+    #[cfg(feature = "early-access")]
+    fn with_early_access_features<S: PostHogState>(
+        self,
+        cx: &rune::Cx<S>,
+        analytics: &Analytics,
+    ) -> Self {
+        self.children(analytics.early_access_view(cx))
+    }
+
     #[cfg(feature = "surveys")]
     fn with_surveys<S: PostHogState>(self, cx: &rune::Cx<S>, analytics: &Analytics) -> Self {
         self.children(analytics.survey_view(cx))

@@ -14,6 +14,11 @@ pub trait PostHogState: 'static {
     /// with [`Analytics::flag`], including if the user changed in the meantime.
     fn on_flags_changed(&mut self, _tx: &mut Tx) {}
 
+    /// An Early Access catalog finished loading or a local enrollment changed.
+    /// Read the current catalog and selections on the Rune UI thread.
+    #[cfg(feature = "early-access")]
+    fn on_early_access_changed(&mut self, _tx: &mut Tx) {}
+
     /// Route the original, untrusted URL after optional campaign capture.
     /// Called even when opted out or parsing fails. Requires
     /// [`PostHog::deep_link_attribution`] and the adapter's URL hook.
@@ -55,6 +60,10 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             .deep_links
             .then(|| options.attribution.install(&mut options.config));
         let timeout = options.config.shutdown_timeout;
+        #[cfg(feature = "early-access")]
+        let early_access = options
+            .early_access
+            .then(|| crate::early_access::Host::new(&options.config, self.handle()));
         let screens = options.screens.install(resolver, options.initial_screen);
         if screens.is_some() {
             options.initial_screen = None;
@@ -80,6 +89,8 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             client,
             errors: options.errors,
             observer: Observer::new(options.presses),
+            #[cfg(feature = "early-access")]
+            early_access,
             attribution,
             screens,
             #[cfg(feature = "surveys")]

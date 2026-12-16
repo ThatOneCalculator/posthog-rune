@@ -33,9 +33,15 @@
 
 mod app;
 mod attribution;
+#[cfg(feature = "early-access")]
+mod early_access;
 mod element;
 mod errors;
 mod interactions;
+#[cfg(any(feature = "early-access", feature = "surveys"))]
+mod local_state;
+#[cfg(any(feature = "early-access", feature = "surveys"))]
+mod remote;
 #[cfg(feature = "session-replay")]
 mod replay;
 mod screens;
@@ -43,6 +49,8 @@ mod screens;
 mod surveys;
 
 pub use app::{PostHogAppExt, PostHogState};
+#[cfg(feature = "early-access")]
+pub use early_access::{EarlyAccessCatalog, EarlyAccessFeature, EarlyAccessStage};
 pub use element::{PostHogElExt, Tracked};
 #[cfg(feature = "native-crashes")]
 pub use errors::NativeCrashStatus;
@@ -83,6 +91,8 @@ struct Options {
     reactive_flags: bool,
     initial_screen: Option<&'static str>,
     screens: screens::Registration,
+    #[cfg(feature = "early-access")]
+    early_access: bool,
     #[cfg(feature = "surveys")]
     surveys: bool,
     #[cfg(feature = "session-replay")]
@@ -113,6 +123,8 @@ impl PostHog {
                 deep_links: false,
                 reactive_flags: true,
                 initial_screen: None,
+                #[cfg(feature = "early-access")]
+                early_access: false,
                 #[cfg(feature = "surveys")]
                 surveys: false,
                 #[cfg(feature = "session-replay")]
@@ -256,6 +268,8 @@ pub struct Analytics {
     observer: Option<Arc<Observer>>,
     attribution: Option<Arc<attribution::Attribution>>,
     screens: Option<Arc<screens::Tracker>>,
+    #[cfg(feature = "early-access")]
+    early_access: Option<Arc<early_access::Host>>,
     #[cfg(feature = "surveys")]
     surveys: Option<surveys::Surveys>,
     #[cfg(feature = "session-replay")]
@@ -279,6 +293,8 @@ impl Analytics {
             observer: None,
             attribution: None,
             screens: None,
+            #[cfg(feature = "early-access")]
+            early_access: None,
             #[cfg(feature = "surveys")]
             surveys: None,
             #[cfg(feature = "session-replay")]
@@ -292,6 +308,8 @@ impl Analytics {
         #[cfg(feature = "native-crashes")]
         self.stop_native(true);
         self.client.opt_out();
+        #[cfg(feature = "early-access")]
+        self.clear_early_access(false);
         #[cfg(feature = "surveys")]
         self.cancel_survey();
         self.reset_screens();
@@ -316,6 +334,8 @@ impl Analytics {
             host.before_reset();
         }
         self.client.reset();
+        #[cfg(feature = "early-access")]
+        self.clear_early_access(false);
         self.reset_screens();
         self.errors.set_active(!self.client.is_opt_out());
         #[cfg(feature = "native-crashes")]
@@ -325,11 +345,14 @@ impl Analytics {
     /// Identify a user without carrying pending presses across identities.
     pub fn identify(&self, input: impl Into<stateful::Identify>) {
         self.clear_presses();
-        #[cfg(feature = "surveys")]
+        #[cfg(any(feature = "surveys", feature = "early-access"))]
         let previous = self.get_distinct_id();
         self.client.identify(input);
-        #[cfg(feature = "surveys")]
+        #[cfg(any(feature = "surveys", feature = "early-access"))]
         if self.get_distinct_id() != previous {
+            #[cfg(feature = "early-access")]
+            self.clear_early_access(false);
+            #[cfg(feature = "surveys")]
             self.cancel_survey();
         }
         #[cfg(feature = "native-crashes")]
@@ -350,6 +373,8 @@ impl Analytics {
     /// Finish tracked visits and detach any crash monitor before waiting
     /// for SDK shutdown. Pass `None` to use the configured timeout.
     pub fn shutdown_blocking(&self, timeout: Option<Duration>) -> stateful::DrainReport {
+        #[cfg(feature = "early-access")]
+        self.clear_early_access(true);
         #[cfg(feature = "surveys")]
         self.stop_surveys();
         self.finish_screens();

@@ -1,18 +1,11 @@
-//! Only fetch images on the mounted page. Use a separate HTTP client so
-//! links to a CDN never receive the survey endpoint's token or referrer.
+//! Only fetch images on the mounted page.
 use super::form::{Form, Key};
-use super::{Service, State, web_url};
+use super::{Service, State};
 use crate::Analytics;
-use data_url::DataUrl;
-use reqwest::{blocking::Client, redirect};
-use rune::image::{Image, ImageCache, ImageLimits};
+use crate::remote::ImageLoader;
+use rune::image::Image;
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use std::sync::Arc;
-use url::Url;
-
-const MAX_BYTES: u64 = 8 * 1024 * 1024;
-const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 pub(super) type Images = HashMap<Arc<str>, Option<Image>>;
 
@@ -22,38 +15,12 @@ pub(super) struct Loaded {
     image: Option<Image>,
 }
 
-fn bytes(client: &Client, base: &Url, src: &str) -> Option<Vec<u8>> {
-    if src.is_empty() {
-        return None;
-    }
-    let url = base.join(src).ok()?;
-    if url.scheme() == "data" {
-        // Embedded bytes are already bounded by the definition size limit.
-        let data = DataUrl::process(src).ok()?;
-        if data.mime_type().type_ != "image" {
-            return None;
-        }
-        return Some(data.decode_to_vec().ok()?.0);
-    }
-    if !web_url(&url) {
-        return None;
-    }
-    let response = client.get(url).send().ok()?;
-    if !response.status().is_success() || response.content_length().is_some_and(|n| n > MAX_BYTES) {
-        return None;
-    }
-    let mut data = Vec::new();
-    response.take(MAX_BYTES + 1).read_to_end(&mut data).ok()?;
-    (data.len() as u64 <= MAX_BYTES).then_some(data)
-}
-
 impl Service {
     pub(super) fn load_images(self: &Arc<Self>, form: &mut Form, state: &mut State) {
         state.images = None;
-        let Some(mut base) = self.endpoint.clone() else {
+        let Some(base) = self.endpoint.clone() else {
             return;
         };
-        base.set_query(None);
         let mut seen = HashSet::new();
         let sources: Vec<_> = form
             .description()
@@ -77,20 +44,7 @@ impl Service {
         let worker = std::thread::Builder::new()
             .name("posthog-rune-survey-images".into())
             .spawn(move || {
-                let client = Client::builder()
-                    .timeout(timeout)
-                    .referer(false)
-                    .redirect(redirect::Policy::custom(|attempt| {
-                        if web_url(attempt.url()) && attempt.previous().len() < 10 {
-                            attempt.follow()
-                        } else {
-                            attempt.stop()
-                        }
-                    }))
-                    .build()
-                    .ok();
-                let cache = ImageCache::new(Arc::new(|| {}));
-                let mut remaining = CACHE_BYTES.saturating_sub(used);
+                let mut loader = ImageLoader::new(base, timeout, used);
                 for src in sources {
                     let Some(active) = service.upgrade() else {
                         break;
@@ -103,20 +57,7 @@ impl Service {
                         break;
                     }
                     drop(active);
-                    let image = client
-                        .as_ref()
-                        .filter(|_| remaining > 0)
-                        .and_then(|client| {
-                            let data = bytes(client, &base, &src)?;
-                            let limits = ImageLimits::new()
-                                .with_max_alloc(CACHE_BYTES as u64)
-                                .with_max_pixels(16_777_216)
-                                .with_stream_animations_over(8 * 1024 * 1024);
-                            let image = cache.load_scaled_with_limits(data, 1024., 2., limits);
-                            image.wait().ok()?;
-                            remaining = remaining.checked_sub(image.decoded_bytes())?;
-                            Some(image)
-                        });
+                    let image = loader.load(&src);
                     let Some(active) = service.upgrade() else {
                         break;
                     };

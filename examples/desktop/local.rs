@@ -34,13 +34,27 @@ impl LocalProject {
         surveys: impl Fn() -> Value + Send + 'static,
         receive: impl Fn(Value) + Send + 'static,
     ) -> Self {
+        Self::with_resources(
+            available,
+            surveys,
+            |_, _| json!({"earlyAccessFeatures":[]}),
+            receive,
+        )
+    }
+
+    pub fn with_resources(
+        available: impl Fn() -> bool + Send + 'static,
+        surveys: impl Fn() -> Value + Send + 'static,
+        catalog: impl Fn(&str, &str) -> Value + Send + 'static,
+        receive: impl Fn(Value) + Send + 'static,
+    ) -> Self {
         let server = Arc::new(Server::http(("127.0.0.1", 0)).unwrap());
         let listener = server.clone();
         let worker = thread::spawn(move || {
             let mut viewer = heatmap::Viewer::default();
             for mut req in listener.incoming_requests() {
-                #[cfg(feature = "surveys")]
-                if req.url() == "/survey-preview.png" {
+                #[cfg(any(feature = "surveys", feature = "early-access"))]
+                if matches!(req.url(), "/survey-preview.png" | "/preview.png") {
                     let _ = req.respond(
                         Response::from_data(include_bytes!("../../docs/heatmap.png").as_slice())
                             .with_header(
@@ -63,7 +77,24 @@ impl LocalProject {
                     {
                         surveys()
                     }
-                    "/flags/" => json!({"featureFlags": {"editor": "treatment"}}),
+                    "/api/early_access_features/" if req.method() == &tiny_http::Method::Get => {
+                        catalog(req.url(), &format!("http://{}", listener.server_addr()))
+                    }
+                    "/flags/" => {
+                        let mut flags = json!({"editor": "treatment"});
+                        if let Ok(request) = serde_json::from_reader::<_, Value>(req.as_reader())
+                            && let Some(properties) = request["person_properties"].as_object()
+                        {
+                            for (property, value) in properties {
+                                if let Some(key) = property.strip_prefix("$feature_enrollment/") {
+                                    // Only active previews honor enrollment. The local
+                                    // draft-history concept has a 0% rollout.
+                                    flags[key] = json!(key != "draft-history" && value == true);
+                                }
+                            }
+                        }
+                        json!({"featureFlags":flags})
+                    }
                     "/i/v1/analytics/events" => {
                         let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
                         if !available() {

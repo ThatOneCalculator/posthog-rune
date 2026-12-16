@@ -41,6 +41,12 @@ To try the [native survey gallery](#native-surveys), run
 use the same local, in-memory server and require no credentials. Choose
 **Rich text and images** to see the gallery load a heatmap from the server.
 
+To try [Early Access Features](#early-access-features), run
+`cargo run --locked --features early-access --example early_access`.
+Open **Manage previews**, turn on **Heatmap previews** and join the
+**Draft history** waitlist. Close the panel to see which flags changed.
+The example runs entirely on loopback.
+
 ## Add to an existing app
 
 For a sibling checkout, add these dependencies to the app's manifest.
@@ -245,6 +251,31 @@ actual use, `s.analytics.feature_flag("new-editor").is_enabled()` uses the
 SDK's exposure policy. Call `reload_feature_flags()` to request a refresh.
 Override `PostHogState::on_flags_changed` for additional UI changes or use
 `configure` to register SDK diagnostic callbacks.
+
+## Early Access Features
+
+Enable the Cargo feature `early-access` and install
+`PostHog::new(token).early_access(true)`. Mount the panel on the main root
+and open it from a settings button, menu item or shortcut.
+
+```rust
+use posthog_rune::{Analytics, PostHogElExt};
+use rune::{Cx, El, col, el, text};
+
+fn view(analytics: &Analytics, cx: &mut Cx<Analytics>) -> El {
+    let manage = el().key("previews").role("button").label("Manage previews")
+        .focusable(true).press_on_return().padding(12.)
+        .child(text("Manage previews"))
+        .on_press(|s: &mut Analytics| { s.show_early_access_features(); });
+    col().w_full().h_full().center()
+        .child(manage).with_early_access_features(cx, analytics)
+}
+```
+
+**Previews** lists alpha and beta features. **Coming soon** lets people
+join or leave a concept's waitlist. Use `analytics.flag(key)` for access
+decisions, including after enrollment. To build your own settings screen,
+use [the catalog and enrollment API](docs/early-access.md#custom-ui).
 
 ## Native surveys
 

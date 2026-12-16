@@ -18,7 +18,8 @@ resolved to version 1.21.1 in [Cargo.lock](../Cargo.lock). The
 
 Installing `.posthog(...)` enables reactive flag updates and bounded quit
 cleanup by default. Lifecycle events, screen names, interaction tracking,
-link attribution, panic reports, native crashes, replay and surveys each require explicit setup in the app.
+link attribution, panic reports, native crashes, replay, surveys and Early
+Access Features each require explicit setup in the app.
 
 ## Events, identity and delivery
 
@@ -76,9 +77,9 @@ when the save finishes.
 | Person and group targeting properties | SDK · Yes | Yes | Yes |
 | Read without recording exposure | Rune · `analytics.flag(key)` | `send_event: false` | `sendFeatureFlagEvent: false` |
 | [A/B experiments](https://posthog.com/docs/experiments/installation) | SDK · Flag variants, exposure events and custom goals | Flag variants and web experiments | Flag variants and events |
-| [Early Access Features](https://posthog.com/docs/feature-flags/early-access-feature-management) · catalog and enrollment | —<br>**Proposed** · List features by stage and let each user opt in or out | [`getEarlyAccessFeatures` and `updateEarlyAccessFeatureEnrollment`](https://posthog.com/docs/libraries/js/1.x.x) | — |
-| Early Access Features · preview panel | —<br>**Proposed** · Show previews and collect interest in upcoming features | [Previews and Coming soon](https://posthog.com/docs/feature-flags/early-access-feature-management) | — |
-| Early Access Features · check access after enrollment | SDK · `feature_flag` and Rune · `flag` read the linked flag | `isFeatureEnabled` | [`isFeatureEnabled`](https://posthog.com/docs/feature-flags/installation/ios) |
+| [Early Access Features](https://posthog.com/docs/feature-flags/early-access-feature-management) · catalog and enrollment | Rune · [Cached catalog by stage, opt-in, opt-out and waitlists](early-access.md#custom-ui) | [`getEarlyAccessFeatures` and `updateEarlyAccessFeatureEnrollment`](https://posthog.com/docs/libraries/js/1.x.x) | — |
+| Early Access Features · preview panel | Rune · [Native Previews and Coming soon tabs](early-access.md) with images and documentation links | [Previews and Coming soon](https://posthog.com/docs/feature-flags/early-access-feature-management) | — |
+| Early Access Features · check access after enrollment | Rune · Requests a flag refresh and reads the linked flag with `flag` | `isFeatureEnabled` | [`isFeatureEnabled`](https://posthog.com/docs/feature-flags/installation/ios) |
 
 **Counting exposures in Rune.** Read `flag(key)` while rendering. When a
 user actually encounters a feature, use `feature_flag(key).get()` to apply

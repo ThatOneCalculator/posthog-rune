@@ -38,6 +38,20 @@ impl Project {
         self.server.options()
     }
 
+    #[cfg(feature = "early-access")]
+    #[allow(dead_code)]
+    pub fn with_catalog(catalog: impl Fn(&str, &str) -> Value + Send + 'static) -> Self {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let server = LocalProject::with_resources(
+            || true,
+            || serde_json::json!({"surveys":[]}),
+            catalog,
+            move |event| sink.lock().unwrap().push(event),
+        );
+        Self { server, events }
+    }
+
     pub fn events(&self) -> Vec<Value> {
         self.events.lock().unwrap().clone()
     }

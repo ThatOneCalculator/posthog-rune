@@ -11,11 +11,11 @@ mod view;
 use self::definition::Survey;
 use self::form::Form;
 use self::history::History;
+use crate::remote::{self, web_url};
 use crate::stateful::{Client, Config, PersonProfiles};
 use crate::{Analytics, PostHog, PostHogState};
 use chrono::Utc;
 use rune::{AppHandle, Cx, El};
-use std::io::Read;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use url::Url;
@@ -131,28 +131,9 @@ impl Service {
 
     fn fetch(&self, id: &str) -> Result<Survey, SurveyStatus> {
         use SurveyStatus::Failed;
-        const MAX_BYTES: u64 = 4 * 1024 * 1024;
-        let url = self.endpoint.clone().ok_or(Failed)?;
-        let client = reqwest::blocking::Client::builder()
-            .timeout(self.timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| Failed)?;
-        let response = client.get(url).send().map_err(|_| Failed)?;
-        if !response.status().is_success()
-            || response.content_length().is_some_and(|len| len > MAX_BYTES)
-        {
-            return Err(Failed);
-        }
-        let mut bytes = Vec::new();
-        response
-            .take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Failed)?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(Failed);
-        }
-        Survey::parse(serde_json::from_slice(&bytes).map_err(|_| Failed)?, id)
+        let body =
+            remote::fetch(self.endpoint.clone().ok_or(Failed)?, self.timeout).ok_or(Failed)?;
+        Survey::parse(body, id)
     }
 
     // Never use an older identity's cache or a bootstrap value while
@@ -243,38 +224,12 @@ impl Service {
     }
 }
 
-fn web_url(url: &Url) -> bool {
-    matches!(url.scheme(), "https" | "http")
-        && url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none()
-}
-
-fn endpoint(config: &Config) -> Option<Url> {
-    let host = posthog::EndpointManager::determine_server_host(config.host.trim());
-    let mut url = Url::parse(&host).ok()?;
-    if !web_url(&url) || url.query().is_some() || url.fragment().is_some() {
-        return None;
-    }
-    url.path_segments_mut()
-        .ok()?
-        .pop_if_empty()
-        .extend(["api", "surveys", ""]);
-    url.query_pairs_mut()
-        .append_pair("token", config.project_token.trim());
-    Some(url)
-}
-
 impl Surveys {
     pub fn new<S: PostHogState>(config: &mut Config, handle: AppHandle<S>) -> Self {
         let image_handle = handle.clone();
         let service = Service {
-            endpoint: endpoint(config),
-            timeout: if config.request_timeout.is_zero() {
-                Duration::from_secs(10)
-            } else {
-                config.request_timeout.min(Duration::from_secs(60))
-            },
+            endpoint: remote::endpoint(config, "surveys"),
+            timeout: remote::timeout(config),
             profiles: config.person_profiles,
             // Install targeting before the first flag evaluation. The SDK
             // otherwise races us by starting the preload from init_blocking.

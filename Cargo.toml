@@ -30,11 +30,16 @@ required-features = ["native-crashes"]
 name = "survey"
 required-features = ["surveys"]
 
+[[example]]
+name = "early_access"
+required-features = ["early-access"]
+
 [features]
 default = ["tls"]
 tls = ["posthog/tls", "reqwest?/rustls"]
 tls-no-provider = ["posthog/tls-no-provider", "reqwest?/rustls-no-provider"]
 session-replay = ["posthog/session-replay"]
+early-access = ["dep:data-url", "dep:directories-next", "dep:reqwest", "dep:serde", "dep:sha2", "rune/svg"]
 native-crashes = ["dep:posthog-rune-crash", "dep:chrono", "dep:directories-next", "dep:sha2"]
 surveys = [
     "dep:chrono", "dep:data-url", "dep:directories-next", "dep:fastrand",
