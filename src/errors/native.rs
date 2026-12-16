@@ -1,7 +1,7 @@
 //! Integrate the optional process-wide crash monitor with an app-scoped
 //! stateful client. The SDK is only called from a healthy process.
 use super::{Exception, ExceptionFrame, ExceptionReport, Origin, Settings, bounded, images};
-use crate::stateful::{Capture, CaptureOutcome, Config, DeliveryOutcome, DrainReport, Persistence};
+use crate::stateful::{Capture, CaptureOutcome, Config, DeliveryOutcome, Persistence};
 use crate::{Analytics, PostHog};
 use posthog_rune_crash::{Context, Monitor, Report};
 use serde_json::Value;
@@ -12,7 +12,6 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::Duration;
 use uuid::Uuid;
 
 mod outbox;
@@ -48,20 +47,20 @@ pub(super) struct Options {
     directory: Option<PathBuf>,
 }
 
-impl PostHog {
+impl<S> PostHog<S> {
     /// Monitor fatal native crashes in a separate process. Off by default.
     /// Requires the matching helper executable and a writable crash directory.
     /// Only one handler can be installed in a process. A later opted-in launch
     /// recovers the reports through the usual exception sanitizer and SDK.
     pub fn native_crash_reporting(mut self, enabled: bool) -> Self {
-        self.errors.native.enabled = enabled;
+        self.options.errors.native.enabled = enabled;
         self
     }
 
     /// Path to the trusted helper executable. Defaults to the sibling
     /// `posthog-rune-crash-handler` (with an .exe suffix on Windows).
     pub fn native_crash_handler(mut self, path: impl Into<PathBuf>) -> Self {
-        self.errors.native.handler = Some(path.into());
+        self.options.errors.native.handler = Some(path.into());
         self
     }
 
@@ -69,7 +68,7 @@ impl PostHog {
     /// the SDK persistence root. Memory-only clients require an explicit
     /// directory and a stable bootstrap ID for cross-launch recovery.
     pub fn native_crash_directory(mut self, path: impl Into<PathBuf>) -> Self {
-        self.errors.native.directory = Some(path.into());
+        self.options.errors.native.directory = Some(path.into());
         self
     }
 }
@@ -146,6 +145,7 @@ impl Settings {
                     state.context.session =
                         label(props.get("$session_id")).filter(|id| Uuid::try_parse(id).is_ok());
                     state.context.screen = label(props.get("$screen_name"));
+                    state.context.window = label(props.get("rune_window"));
                     state.context.version = label(props.get("$app_version"));
                     state.refresh();
                 }
@@ -213,6 +213,7 @@ impl Analytics {
             identity_hash: digest(&[&self.get_distinct_id()]),
             session: self.get_session_id().map(|id| id.to_string()),
             screen: None,
+            window: None,
             version: reg.version.clone(),
             stacks: self.errors.stacks,
             symbols: self.errors.stacks && self.errors.server_symbols,
@@ -305,12 +306,6 @@ impl Analytics {
             state.context.identity_hash = id;
             state.refresh();
         }
-    }
-
-    /// Detach the crash monitor before waiting for SDK shutdown.
-    pub fn shutdown_blocking(&self, timeout: Option<Duration>) -> DrainReport {
-        self.stop_native(false);
-        self.client.shutdown_blocking(timeout)
     }
 
     fn recover_native(&self, directory: &Path, reg: &Arc<Registration>, context: &Context) {
@@ -409,6 +404,9 @@ pub(super) fn restore(event: &mut Capture, report: &Report) -> Option<()> {
     let props = &mut event.properties;
     props.insert("$exception_level".into(), "fatal".into());
     props.insert("rune_native_crash".into(), true.into());
+    if let Some(window) = &report.context.window {
+        props.insert("rune_window".into(), window.clone().into());
+    }
     // Null suppresses enrichment with a new launch's session, screen or version.
     for (name, value) in [
         ("$session_id", &report.context.session),

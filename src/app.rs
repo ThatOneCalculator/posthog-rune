@@ -28,14 +28,23 @@ impl PostHogState for Analytics {
 
 /// Adds PostHog to [`App`].
 pub trait PostHogAppExt: Sized {
+    /// The state passed to the app's view and any screen resolver.
+    type State: PostHogState;
+
     /// Initialize the local SDK and queue installation before the first frame.
     /// Call once. Rune's hook setters replace existing handlers in the same
     /// slot. See the README for the slots used and how to compose them.
-    fn posthog(self, options: PostHog) -> Self;
+    fn posthog(self, options: impl Into<PostHog<Self::State>>) -> Self;
 }
 
 impl<S: PostHogState> PostHogAppExt for App<S> {
-    fn posthog(mut self, mut options: PostHog) -> Self {
+    type State = S;
+
+    fn posthog(mut self, options: impl Into<PostHog<S>>) -> Self {
+        let PostHog {
+            mut options,
+            resolver,
+        } = options.into();
         if options.deep_links {
             self = self.on_open_url(|s, url, tx| {
                 s.analytics().capture_deep_link(url);
@@ -46,6 +55,10 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             .deep_links
             .then(|| options.attribution.install(&mut options.config));
         let timeout = options.config.shutdown_timeout;
+        let screens = options.screens.install(resolver, options.initial_screen);
+        if screens.is_some() {
+            options.initial_screen = None;
+        }
         #[cfg(feature = "native-crashes")]
         options.errors.prepare_native(&mut options.config);
         let client = Arc::new(Client::init_blocking(options.config));
@@ -60,6 +73,7 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             errors: options.errors,
             observer: Observer::new(options.presses),
             attribution,
+            screens,
             #[cfg(feature = "session-replay")]
             replay_state: options.replay_state.install(options.replay.as_ref()),
         };
@@ -68,17 +82,33 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
         let installed = analytics.clone();
         self.handle().update(move |s, _| *s.analytics() = installed);
 
+        let tracking = analytics.screens.is_some();
+        if tracking {
+            self = self
+                .turn_scope_with_key(Analytics::begin_screen_turn, Analytics::end_screen_turn)
+                .on_close(|s, tx| s.analytics().screen_window_closed(tx.window_key()));
+        }
+        #[cfg(feature = "session-replay")]
+        let watch_visibility = tracking || analytics.replay_state.is_some();
+        #[cfg(not(feature = "session-replay"))]
+        let watch_visibility = tracking;
         if options.lifecycle {
             self = self
                 .on_focus(|s, focused, _| s.analytics().focus_changed(focused))
                 .on_visibility(|s, visible, _| s.analytics().visibility_changed(visible))
                 .on_quit(|s, _| s.analytics().quitting());
-        }
-        #[cfg(feature = "session-replay")]
-        if !options.lifecycle && analytics.replay_state.is_some() {
-            self = self.on_visibility(|s, visible, _| {
-                s.analytics().replay_visibility_changed(visible);
-            });
+        } else {
+            if watch_visibility {
+                self = self.on_visibility(|s, visible, tx| {
+                    s.analytics()
+                        .screen_visibility_changed(tx.window_key(), visible);
+                    #[cfg(feature = "session-replay")]
+                    s.analytics().replay_visibility_changed(visible);
+                });
+            }
+            if tracking {
+                self = self.on_quit(|s, _| s.analytics().finish_screens());
+            }
         }
         if options.panics {
             self = self.on_panic(|s, report, _| s.analytics().report_panic(report));
@@ -149,6 +179,7 @@ impl Analytics {
 
     /// Record a visibility transition and update automatic session handling.
     pub fn visibility_changed(&self, visible: bool) {
+        self.screen_visibility_changed(None, visible);
         #[cfg(feature = "session-replay")]
         self.replay_visibility_changed(visible);
         if !visible {
@@ -166,6 +197,7 @@ impl Analytics {
     pub fn quitting(&self) {
         self.clear_presses();
         self.capture("Application Quit");
+        self.finish_screens();
     }
 
     /// Hand Rune's cleanup token to a worker. Both SDK shutdown and Rune's

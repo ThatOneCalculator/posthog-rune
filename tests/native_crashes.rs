@@ -59,10 +59,16 @@ fn child_abort() {
     let config = options(PostHog::new("phc_test").host(host), &root)
         .capture_stack_traces(mode != "signal")
         .server_side_symbolication(mode != "offsets");
-    let rt = app(config);
+    let rt = if mode == "abort" {
+        app(config.track_screens(true).initial_screen("Document"))
+    } else {
+        app(config)
+    };
     assert_eq!(rt.state.native_crash_status(), NativeCrashStatus::Active);
     rt.state.identify(USER);
-    rt.state.screen("Document");
+    if mode != "abort" {
+        rt.state.screen("Document");
+    }
     let _ = rt.state.flush_blocking();
     let session = rt.state.get_session_id().unwrap().to_string();
     fs::write(root.join("original-session"), session).unwrap();
@@ -157,6 +163,7 @@ fn fatal_abort_is_recovered_once_with_original_session_and_build() {
     let saved: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(saved["context"]["session"], session);
     assert_eq!(saved["context"]["screen"], "Document");
+    assert_eq!(saved["context"]["window"], "main");
     assert_eq!(saved["context"]["version"], "1.2.3");
     assert!(
         saved["frames"].as_array().is_some_and(|v| !v.is_empty()),
@@ -168,6 +175,8 @@ fn fatal_abort_is_recovered_once_with_original_session_and_build() {
     assert_eq!(saved["reason"], "STATUS_FATAL_APP_EXIT");
 
     let rt = app(options(project.options(), tmp.path())
+        .track_screens(true)
+        .initial_screen("Relaunched")
         .app_version("2.0.0")
         .sanitize_exception(|report| {
             if !report.native_crash {
@@ -192,6 +201,7 @@ fn fatal_abort_is_recovered_once_with_original_session_and_build() {
     let props = &event["properties"];
     assert_eq!(props["$app_version"], "1.2.3");
     assert_eq!(props["$screen_name"], "Document");
+    assert_eq!(props["rune_window"], "main");
     assert_eq!(props["$exception_fingerprint"], "synthetic-abort");
     assert_eq!(props["$exception_level"], "fatal");
     assert_eq!(props["rune_native_crash"], true);

@@ -128,13 +128,13 @@ impl ExceptionOptions {
     }
 }
 
-impl PostHog {
+impl<S> PostHog<S> {
     /// Capture symbolicated Rust stacks for manual errors and recovered Rune
     /// panics (default false). With [`Self::track_panics`], installs a chained
     /// process panic hook. Only a matching Rune recovery emits an event.
     /// Retain line tables in your build for source information beyond the leaf.
     pub fn capture_stack_traces(mut self, enabled: bool) -> Self {
-        self.errors.stacks = enabled;
+        self.options.errors.stacks = enabled;
         self
     }
 
@@ -143,14 +143,14 @@ impl PostHog {
     /// build to PostHog before stripping the binary. No source is uploaded
     /// from the app. Enable [`Self::capture_stack_traces`] separately.
     pub fn server_side_symbolication(mut self, enabled: bool) -> Self {
-        self.errors.server_symbols = enabled;
+        self.options.errors.server_symbols = enabled;
         self
     }
 
     /// Include panic messages and the `Display` values of errors and their
     /// sources (default false). These strings can contain user data.
     pub fn capture_error_messages(mut self, enabled: bool) -> Self {
-        self.errors.messages = enabled;
+        self.options.errors.messages = enabled;
         self
     }
 
@@ -178,7 +178,7 @@ impl PostHog {
         mut self,
         sanitizer: impl Fn(&mut ExceptionReport) -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.errors.sanitizer = Some(Arc::new(sanitizer));
+        self.options.errors.sanitizer = Some(Arc::new(sanitizer));
         self
     }
 }

@@ -9,6 +9,8 @@ use rune::{App, AppSpec, Color, Cx, El, TextStyle, Tx, col, el, row, text};
 struct State {
     analytics: Analytics,
     saves: u32,
+    total: u32,
+    activity: bool,
 }
 
 impl PostHogState for State {
@@ -41,6 +43,20 @@ fn main() {
                 size["width"], size["height"]
             );
         }
+        if event["event"] == "$screen" {
+            let props = &event["properties"];
+            if let Some(previous) = props["rune_previous_screen"].as_str() {
+                println!(
+                    "Left {previous} after {} ms",
+                    props["rune_previous_screen_duration_ms"]
+                );
+            }
+            println!(
+                "Viewing {} in {}",
+                props["$screen_name"], props["rune_window"]
+            );
+            return;
+        }
         println!("Received {}", event["event"]);
     });
     let options = project
@@ -51,7 +67,8 @@ fn main() {
         .dead_clicks(true)
         .heatmaps(true)
         .deep_link_attribution(true)
-        .initial_screen("Drafts")
+        .track_screens(true)
+        .screen_resolver(|s: &State| if s.activity { "Activity" } else { "Drafts" })
         .configure(|config| {
             config.flush_at = 1;
             config.preload_feature_flags = true;
@@ -100,15 +117,33 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     let muted = color("#626772");
     let paused = s.analytics.is_opt_out();
     let variant = s.analytics.flag("editor").and_then(|flag| flag.variant);
+    let (title, subtitle, count) = if s.activity {
+        ("All draft saves", "Since launch, including resets", s.total)
+    } else {
+        ("Draft saves", "Since last reset", s.saves)
+    };
     let heading = row()
         .w_full()
+        .h(44.)
         .items_center()
         .justify_between()
-        .child(label("PostHog + Rune", 20., ink))
-        .child(label("LOCAL DEMO", 11., muted));
+        .child(label(
+            if s.activity {
+                "Activity"
+            } else {
+                "PostHog + Rune"
+            },
+            20.,
+            ink,
+        ))
+        .child(if s.activity {
+            label("LOCAL DEMO", 11., muted).key("demo-badge")
+        } else {
+            button("activity", "Activity", 108., false).on_press(|s: &mut State| s.activity = true)
+        });
     #[cfg(feature = "session-replay")]
     let heading = heading.replay_unmask();
-    let count = label(&format!("{:02}", s.saves), 40., color("#feae42"));
+    let count = label(&format!("{count:02}"), 40., color("#feae42"));
     #[cfg(feature = "session-replay")]
     let count = count.replay_mask();
     let summary = row()
@@ -122,22 +157,30 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .child(
             col()
                 .gap(8.)
-                .child(label("Draft saves", 20., Color::WHITE))
-                .child(label("This session", 13., color("#c4c9d4"))),
+                .child(label(title, 20., Color::WHITE))
+                .child(label(subtitle, 13., color("#c4c9d4"))),
         )
         .child(count);
-    let controls = row()
-        .gap(12.)
-        .child(
-            button("save", "Save draft", 240., true)
-                .track("document_saved")
-                .on_press(|s: &mut State| s.saves += 1),
-        )
-        .child(
-            button("reset", "Reset", 108., false)
-                .posthog_label("Reset counter")
-                .on_press(|s: &mut State| s.saves = 0),
-        );
+    let controls = if s.activity {
+        button("back", "Back to drafts", 360., true).on_press(|s: &mut State| s.activity = false)
+    } else {
+        row()
+            .key("draft-controls")
+            .gap(12.)
+            .child(
+                button("save", "Save draft", 240., true)
+                    .track("document_saved")
+                    .on_press(|s: &mut State| {
+                        s.saves += 1;
+                        s.total += 1;
+                    }),
+            )
+            .child(
+                button("reset", "Reset", 108., false)
+                    .posthog_label("Reset counter")
+                    .on_press(|s: &mut State| s.saves = 0),
+            )
+    };
     let consent = row()
         .w_full()
         .items_center()

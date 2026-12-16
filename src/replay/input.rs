@@ -218,11 +218,44 @@ impl Owner {
     }
 }
 
-struct Batch {
+pub(crate) struct FrameInfo {
     acquired: RangeInclusive<u64>,
+    size: (u32, u32),
+    owner: Owner,
+}
+
+impl FrameInfo {
+    pub(crate) fn new(
+        client: &Analytics,
+        acquired: RangeInclusive<u64>,
+        size: (u32, u32),
+    ) -> Option<Self> {
+        Some(Self {
+            acquired,
+            size,
+            owner: Owner::current(client)?,
+        })
+    }
+
+    pub(crate) fn matches(&self, event: &Event) -> bool {
+        let props = event.properties();
+        let Some(meta) = props.get("$snapshot_data").and_then(|v| v.get(0)) else {
+            return false;
+        };
+        meta["timestamp"]
+            .as_u64()
+            .is_some_and(|at| self.acquired.contains(&at))
+            && self.owner.distinct == event.distinct_id()
+            && props.get("$session_id").and_then(Value::as_str) == Some(&self.owner.session)
+            && meta["data"]["width"] == self.size.0
+            && meta["data"]["height"] == self.size.1
+    }
+}
+
+struct Batch {
+    frame: FrameInfo,
     mask: Arc<InputMask>,
     options: Options,
-    owner: Owner,
     records: VecDeque<(u64, Input)>,
 }
 
@@ -472,10 +505,13 @@ impl WindowState {
             queue.batches.pop_front();
         }
         queue.batches.push_back(Batch {
-            acquired,
+            frame: FrameInfo {
+                acquired,
+                size: mask.size,
+                owner,
+            },
             mask,
             options,
-            owner,
             records,
         });
     }
@@ -501,13 +537,11 @@ impl WindowState {
             return;
         }
         let mut queue = self.queue.lock().unwrap();
-        let Some(index) = queue.batches.iter().position(|batch| {
-            batch.acquired.contains(&at)
-                && batch.owner.distinct == event.distinct_id()
-                && props.get("$session_id").and_then(Value::as_str) == Some(&batch.owner.session)
-                && meta["data"]["width"] == batch.mask.size.0
-                && meta["data"]["height"] == batch.mask.size.1
-        }) else {
+        let Some(index) = queue
+            .batches
+            .iter()
+            .position(|batch| batch.frame.matches(event))
+        else {
             return;
         };
         let batch = queue.batches.remove(index).unwrap();

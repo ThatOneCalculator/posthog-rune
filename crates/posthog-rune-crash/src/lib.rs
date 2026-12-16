@@ -19,6 +19,9 @@ pub struct Context {
     pub identity_hash: String,
     pub session: Option<String>,
     pub screen: Option<String>,
+    /// Filtered Rune window key, absent in reports from earlier builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
     pub version: Option<String>,
     pub stacks: bool,
     pub symbols: bool,

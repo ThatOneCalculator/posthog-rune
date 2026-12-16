@@ -48,7 +48,7 @@ clears the saved choice and restores the configured default.
 | Feature | posthog-rune | [JavaScript web](https://posthog.com/docs/libraries/js/1.x.x) | [iOS](https://posthog.com/docs/libraries/ios) |
 | --- | --- | --- | --- |
 | Lifecycle | Rune · Opt-in open, focus, blur, foreground, background and quit | Page views and page leaves | Install, update, open and foreground/background by default |
-| Screen or page navigation | Rune · Named initial screen, keyed route mounts or SDK `screen` | Automatic page views, optional history changes, manual events | Automatic UIKit screens, SwiftUI view modifier or manual `screen` |
+| Screen or page navigation | Rune · [Automatic per-window routes](../README.md#automatic-screen-tracking), previous screen and visible duration, keyed mounts or manual `screen` | Automatic page views, optional history changes, manual events | Automatic UIKit screens, SwiftUI view modifier or manual `screen` |
 | Named action events | Rune · `.track(...).on_press(...)` after a handler returns | Call `capture` in a handler | Call `capture` in a handler |
 | Interaction autocapture | Rune · Opt-in primary pointer downs, optional key filter | DOM clicks and form interactions | Opt-in UIKit controls and SwiftUI taps |
 | Control text | Rune · [On by default for enabled collectors](../README.md#control-text-and-labels), disable with `capture_autocapture_element_text(false)` | [`mask_all_text`](https://posthog.com/docs/libraries/js/1.x.x) defaults to false | [`captureAutocaptureElementText`](https://posthog.com/docs/libraries/ios#posthogconfigcaptureautocaptureelementtext) defaults to true |

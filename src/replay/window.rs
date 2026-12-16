@@ -150,6 +150,7 @@ impl WindowReplay {
         let mut frame = recorder.begin_frame(layout)?;
         let acquired = start..=input::now_ms();
         let size = (layout.width, layout.height);
+        let label = analytics.frame_label(runtime.window_key(), acquired.clone(), size);
         let mut plan = Plan::new(runtime, options, masks, size)?;
         let instances = plan.sanitize(&runtime.instances, options)?;
         let scene = Scene::new(
@@ -174,7 +175,7 @@ impl WindowReplay {
             return Ok(SubmitOutcome::Stale);
         }
         plan.stage(analytics, acquired, options);
-        Ok(recorder.submit_frame(frame))
+        Ok(crate::screens::FrameLabel::submit(label, &recorder, frame))
     }
 }
 

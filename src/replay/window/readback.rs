@@ -3,6 +3,7 @@
 //! can arrive many frames later and must never inspect a newer element tree.
 
 use super::{Bounds, Plan, WindowReplay, input, layout};
+use crate::screens::FrameLabel;
 use crate::{
     Analytics,
     stateful::{FrameUnavailable, ReplayFrame, SubmitOutcome},
@@ -72,6 +73,7 @@ struct Job {
     analytics: Analytics,
     pixels: FramePixels,
     frame: ReplayFrame,
+    label: Option<FrameLabel>,
     masks: Vec<[u32; 4]>,
 }
 
@@ -92,7 +94,8 @@ impl Job {
             &self.masks,
         );
         if self.ticket.current(&self.analytics) {
-            let outcome = self.analytics.session_replay().submit_frame(self.frame);
+            let outcome =
+                FrameLabel::submit(self.label, &self.analytics.session_replay(), self.frame);
             if outcome != SubmitOutcome::Accepted
                 && let Some(state) = &self.analytics.replay_state
             {
@@ -161,6 +164,8 @@ impl WindowReplay {
                 acquired: acquired..=input::now_ms(),
                 phase: Mutex::new(Phase::Queued),
             });
+            let label =
+                analytics.frame_label(rt.window_key(), ticket.acquired.clone(), ticket.size);
             last = Some(Instant::now());
             let Some(send) = sender.get_or_insert_with(worker).clone() else {
                 return;
@@ -189,6 +194,7 @@ impl WindowReplay {
                         analytics: client,
                         pixels,
                         frame,
+                        label,
                         masks,
                     });
                 });

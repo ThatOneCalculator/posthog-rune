@@ -38,6 +38,7 @@ mod errors;
 mod interactions;
 #[cfg(feature = "session-replay")]
 mod replay;
+mod screens;
 
 pub use app::{PostHogAppExt, PostHogState};
 pub use element::{PostHogElExt, Tracked};
@@ -47,6 +48,7 @@ pub use errors::{Exception, ExceptionFrame, ExceptionOptions, ExceptionReport, N
 pub use posthog::{FlagValue, PostHogError, stateful};
 #[cfg(feature = "session-replay")]
 pub use replay::{Replay, ReplaySource, WindowReplay};
+pub use screens::PostHogSharedWindowExt;
 
 use interactions::{Observer, PressOptions};
 use stateful::{Client, Config, FeatureFlagResult};
@@ -58,9 +60,15 @@ use std::time::Duration;
 ///
 /// Explicit capture and the SDK's normal persistence, consent, sessions and
 /// flag loading are available by default. Lifecycle, presses, link attribution,
-/// panics, screens and replay each require opting in.
+/// panics, screens and replay each require opting in. Adding a screen resolver
+/// binds the configuration to its Rune state type `S`.
 #[must_use]
-pub struct PostHog {
+pub struct PostHog<S = ()> {
+    options: Options,
+    resolver: Option<screens::Resolver<S>>,
+}
+
+struct Options {
     config: Config,
     lifecycle: bool,
     panics: bool,
@@ -70,6 +78,7 @@ pub struct PostHog {
     attribution: Arc<attribution::Attribution>,
     reactive_flags: bool,
     initial_screen: Option<&'static str>,
+    screens: screens::Registration,
     #[cfg(feature = "session-replay")]
     replay: Option<ReplaySource>,
     #[cfg(feature = "session-replay")]
@@ -84,45 +93,51 @@ impl PostHog {
         config.sdk_version = env!("CARGO_PKG_VERSION").into();
         config.shutdown_timeout = Duration::from_secs(2);
         Self {
-            attribution: attribution::Attribution::prepare(&mut config),
-            #[cfg(feature = "session-replay")]
-            replay_state: replay::Registration::prepare(&mut config),
-            config,
-            lifecycle: false,
-            panics: false,
-            errors: errors::Settings::default(),
-            presses: PressOptions::default(),
-            deep_links: false,
-            reactive_flags: true,
-            initial_screen: None,
-            #[cfg(feature = "session-replay")]
-            replay: None,
+            resolver: None,
+            options: Options {
+                attribution: attribution::Attribution::prepare(&mut config),
+                screens: screens::Registration::prepare(&mut config),
+                #[cfg(feature = "session-replay")]
+                replay_state: replay::Registration::prepare(&mut config),
+                config,
+                lifecycle: false,
+                panics: false,
+                errors: errors::Settings::default(),
+                presses: PressOptions::default(),
+                deep_links: false,
+                reactive_flags: true,
+                initial_screen: None,
+                #[cfg(feature = "session-replay")]
+                replay: None,
+            },
         }
     }
+}
 
+impl<S> PostHog<S> {
     /// Set the SDK ingestion host, for example `https://eu.i.posthog.com`.
     pub fn host(mut self, host: impl Into<String>) -> Self {
-        self.config.host = host.into();
+        self.options.config.host = host.into();
         self
     }
 
     /// Apply native SDK options, e.g. storage, filters, diagnostics or flag seeds.
     pub fn configure(mut self, configure: impl FnOnce(&mut Config)) -> Self {
-        configure(&mut self.config);
+        configure(&mut self.options.config);
         self
     }
 
     /// Require opt-in when no explicit choice is stored, including after reset.
     /// The SDK can still request project configuration and flags while opted out.
     pub fn opt_out_by_default(mut self, opt_out: bool) -> Self {
-        self.config.opt_out = opt_out;
+        self.options.config.opt_out = opt_out;
         self
     }
 
     /// Track ready, focus, visibility and quit. Visibility also drives SDK
     /// foreground/background session handling for this app's main window.
     pub fn track_lifecycle(mut self, enabled: bool) -> Self {
-        self.lifecycle = enabled;
+        self.options.lifecycle = enabled;
         self
     }
 
@@ -130,14 +145,15 @@ impl PostHog {
     /// changes how the application handles unwinding. Messages and stack
     /// traces are separate opt-ins. See [`Self::capture_stack_traces`].
     pub fn track_panics(mut self, enabled: bool) -> Self {
-        self.panics = enabled;
+        self.options.panics = enabled;
         self
     }
 
     /// Set the application version attached to events, including crash reports.
     /// For Cargo applications, pass `env!("CARGO_PKG_VERSION")` from the app.
     pub fn app_version(mut self, version: impl Into<String>) -> Self {
-        self.config
+        self.options
+            .config
             .platform_context
             .insert("$app_version".into(), version.into().into());
         self
@@ -146,7 +162,7 @@ impl PostHog {
     /// Record interactive controls under [`PostHogElExt::observe_all_presses`]
     /// or [`PostHogElExt::observe_presses`].
     pub fn autocapture(mut self, enabled: bool) -> Self {
-        self.presses.autocapture = enabled;
+        self.options.presses.autocapture = enabled;
         self
     }
 
@@ -155,35 +171,36 @@ impl PostHog {
     /// Disabling this keeps developer IDs such as [`PostHogElExt::posthog_label`].
     /// Explicit events and session replay are unaffected.
     pub fn capture_autocapture_element_text(mut self, enabled: bool) -> Self {
-        self.presses.capture_text = enabled;
+        self.options.presses.capture_text = enabled;
         self
     }
 
     /// Report three rapid, nearby primary presses on the same target.
     /// Requires a press observer, independently of autocapture.
     pub fn rage_clicks(mut self, enabled: bool) -> Self {
-        self.presses.rage = enabled;
+        self.options.presses.rage = enabled;
         self
     }
 
     /// Check for unresponsive targets on the main window after it becomes ready.
     /// Requires a press observer, independently of autocapture.
     pub fn dead_clicks(mut self, enabled: bool) -> Self {
-        self.presses.dead = enabled;
+        self.options.presses.dead = enabled;
         self
     }
 
     /// Set the grace period for a UI response (default three seconds).
     /// Clamped to 50 ms through 60 s. Does not enable dead click collection.
     pub fn dead_click_timeout(mut self, timeout: Duration) -> Self {
-        self.presses.timeout = timeout.clamp(Duration::from_millis(50), Duration::from_secs(60));
+        self.options.presses.timeout =
+            timeout.clamp(Duration::from_millis(50), Duration::from_secs(60));
         self
     }
 
     /// Capture normalized primary press coordinates as `rune_heatmap` events.
     /// Requires a press observer.
     pub fn heatmaps(mut self, enabled: bool) -> Self {
-        self.presses.heatmaps = enabled;
+        self.options.presses.heatmaps = enabled;
         self
     }
 
@@ -192,28 +209,28 @@ impl PostHog {
     /// Use [`PostHogState::on_open_url`] for routing, or register your own hook
     /// after installation and call [`Analytics::capture_deep_link`] from it.
     pub fn deep_link_attribution(mut self, enabled: bool) -> Self {
-        self.deep_links = enabled;
+        self.options.deep_links = enabled;
         self
     }
 
-    /// Report this stable, non-sensitive screen name on each native window ready.
-    /// Use [`Analytics::screen`] for subsequent navigation.
+    /// Report this screen on each native window ready. With automatic
+    /// tracking this is the primary window's fallback name instead.
     pub fn initial_screen(mut self, name: &'static str) -> Self {
-        self.initial_screen = Some(name);
+        self.options.initial_screen = Some(name);
         self
     }
 
     /// Request a Rune update when flags load, starting at first ready (default on).
     /// Disabling this leaves the SDK's own cache and fetch policy unchanged.
     pub fn reactive_flags(mut self, enabled: bool) -> Self {
-        self.reactive_flags = enabled;
+        self.options.reactive_flags = enabled;
         self
     }
 
     /// Budget for interactive quit cleanup (default two seconds). Use zero
     /// to leave Rune's cleanup hook to the application.
     pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
-        self.config.shutdown_timeout = timeout;
+        self.options.config.shutdown_timeout = timeout;
         self
     }
 }
@@ -230,6 +247,7 @@ pub struct Analytics {
     errors: errors::Settings,
     observer: Option<Arc<Observer>>,
     attribution: Option<Arc<attribution::Attribution>>,
+    screens: Option<Arc<screens::Tracker>>,
     #[cfg(feature = "session-replay")]
     replay_state: Option<Arc<replay::WindowState>>,
 }
@@ -250,6 +268,7 @@ impl Analytics {
             errors: errors::Settings::default(),
             observer: None,
             attribution: None,
+            screens: None,
             #[cfg(feature = "session-replay")]
             replay_state: None,
         }
@@ -261,6 +280,7 @@ impl Analytics {
         #[cfg(feature = "native-crashes")]
         self.stop_native(true);
         self.client.opt_out();
+        self.reset_screens();
         self.clear_presses();
     }
 
@@ -272,12 +292,13 @@ impl Analytics {
         self.start_native();
     }
 
-    /// Reset the SDK identity, consent choice, campaign and interaction context.
+    /// Reset the SDK identity, consent choice, campaign, navigation and interaction context.
     pub fn reset(&self) {
         self.clear_presses();
         #[cfg(feature = "native-crashes")]
         self.stop_native(true);
         self.client.reset();
+        self.reset_screens();
         self.errors.set_active(!self.client.is_opt_out());
         #[cfg(feature = "native-crashes")]
         self.start_native();
@@ -291,10 +312,24 @@ impl Analytics {
         self.refresh_native_identity();
     }
 
-    /// Report a screen and start a new interaction context for it.
+    /// Report a screen and start a new interaction context for it. With
+    /// automatic tracking, targets the current Rune window (main outside
+    /// a turn). Repeat names return [`stateful::CaptureOutcome::Dropped`].
     pub fn screen(&self, screen: impl Into<stateful::Screen>) -> stateful::CaptureOutcome {
+        if let Some(tracker) = &self.screens {
+            return tracker.manual(self, screen.into());
+        }
         self.clear_presses();
         self.client.screen(screen)
+    }
+
+    /// Finish tracked visits and detach any crash monitor before waiting
+    /// for SDK shutdown. Pass `None` to use the configured timeout.
+    pub fn shutdown_blocking(&self, timeout: Option<Duration>) -> stateful::DrainReport {
+        self.finish_screens();
+        #[cfg(feature = "native-crashes")]
+        self.stop_native(false);
+        self.client.shutdown_blocking(timeout)
     }
 
     /// Cancel the most recent pending dead click check. Useful for actions

@@ -7,7 +7,7 @@ pub use window::WindowReplay;
 
 use crate::stateful::{Client, FrameLayout, FrameUnavailable, PixelFormat, SessionReplay};
 use crate::{Analytics, PostHog, PostHogState};
-pub(crate) use input::{Registration, WindowState};
+pub(crate) use input::{FrameInfo, Registration, WindowState};
 use rune::{App, Tx};
 use std::time::{Duration, Instant};
 
@@ -55,19 +55,19 @@ impl ReplaySource {
         let recorder = analytics.session_replay();
         recorder.start();
         match self {
-            Self::Subtree(replay) => replay.install(app, recorder),
+            Self::Subtree(replay) => replay.install(app, recorder, analytics.clone()),
             Self::Window(replay) => replay.install(app, analytics),
         }
     }
 }
 
-impl PostHog {
+impl<S> PostHog<S> {
     /// Request SDK replay and sample drawn frames via Rune's `on_frame_drawn`.
     /// Requires the `session-replay` feature, local consent and a project
     /// configuration permitting recording. If initially opted out, explicitly
     /// call `analytics.session_replay().start()` after opt-in.
     pub fn session_replay(mut self, replay: impl Into<ReplaySource>) -> Self {
-        self.replay = Some(replay.into());
+        self.options.replay = Some(replay.into());
         self
     }
 }
@@ -93,7 +93,12 @@ impl Replay {
         self
     }
 
-    fn install<S: 'static>(self, app: App<S>, recorder: SessionReplay) -> App<S> {
+    fn install<S: 'static>(
+        self,
+        app: App<S>,
+        recorder: SessionReplay,
+        analytics: Analytics,
+    ) -> App<S> {
         let handle = app.handle();
         let mut last: Option<Instant> = None;
         app.on_frame_drawn(move |runtime| {
@@ -105,7 +110,11 @@ impl Replay {
             {
                 return;
             }
-            let Ok(queue) = self.reserve(recorder.clone(), runtime.env().scale) else {
+            let Ok(queue) = self.reserve(
+                recorder.clone(),
+                runtime.env().scale,
+                Some((&analytics, runtime.window_key())),
+            ) else {
                 return;
             };
             last = Some(Instant::now());
@@ -115,9 +124,25 @@ impl Replay {
 
     /// Manually request one isolated subtree. For window replay, call
     /// [`WindowReplay::capture_drawn`] instead. Start the SDK recorder first.
-    /// Success only means readback was requested.
+    /// Success only means readback was requested. This raw client method has
+    /// no Rune screen context. See [`Self::capture_with_context`].
     pub fn capture(&self, client: &Client, tx: &mut Tx) -> Result<(), FrameUnavailable> {
-        self.reserve(client.session_replay(), tx.scale())?(tx);
+        self.reserve(client.session_replay(), tx.scale(), None)?(tx);
+        Ok(())
+    }
+
+    /// Like [`Self::capture`], with the current window's automatic screen
+    /// context. Drop the readback if that visit ends before submission.
+    pub fn capture_with_context(
+        &self,
+        analytics: &Analytics,
+        tx: &mut Tx,
+    ) -> Result<(), FrameUnavailable> {
+        self.reserve(
+            analytics.session_replay(),
+            tx.scale(),
+            Some((analytics, tx.window_key())),
+        )?(tx);
         Ok(())
     }
 
@@ -127,6 +152,7 @@ impl Replay {
         &self,
         recorder: SessionReplay,
         scale: f32,
+        context: Option<(&Analytics, Option<&str>)>,
     ) -> Result<impl FnOnce(&mut Tx) + Send + 'static, FrameUnavailable> {
         let (key, size) = (self.key, self.size);
         if key.trim().is_empty() {
@@ -134,7 +160,10 @@ impl Replay {
         }
         let (layout, masks) = layout(&self.masks, (size.0 as f32, size.1 as f32), scale)?;
         let (width, height) = (layout.width, layout.height);
+        let start = input::now_ms();
         let mut frame = recorder.begin_frame(layout)?;
+        let label = context
+            .and_then(|(a, key)| a.frame_label(key, start..=input::now_ms(), (width, height)));
         Ok(move |tx: &mut Tx| {
             if !tx.window_visible() || !recorder.is_active() || tx.scale() != scale {
                 return;
@@ -151,7 +180,7 @@ impl Replay {
                     prepare_pixels(rgba, frame.pixels_mut(), width, &masks);
                     // submit_frame rejects changes of identity, session or
                     // consent that happened while Rune was rendering.
-                    recorder.submit_frame(frame);
+                    crate::screens::FrameLabel::submit(label, &recorder, frame);
                 });
             });
         })

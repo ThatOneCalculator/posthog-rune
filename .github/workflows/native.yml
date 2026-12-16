@@ -28,6 +28,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libfontconfig1-dev
       - name: Check the helper and adapter
         run: cargo check --locked --workspace --all-targets --all-features
+      - name: Test automatic navigation and replay context
+        run: cargo test --locked --all-features --test navigation
       - name: Test exception capture and crash recovery
         shell: bash
         run: |

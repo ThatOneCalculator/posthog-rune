@@ -182,6 +182,7 @@ fn gpu_images<const N: usize>(
     let project = Project::new();
     let options = project
         .options()
+        .screen_resolver(|s: &Panel| if s.changed { "Changed" } else { "Initial" })
         .configure(|c| c.session_replay.throttle_delay = Duration::ZERO)
         .session_replay(replay.clone());
     let app = App::new(spec).posthog(options);
@@ -205,11 +206,24 @@ fn gpu_images<const N: usize>(
         renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
         drawn(&rt);
         rt.frame(0.);
+        let snapshot = || {
+            project
+                .events()
+                .into_iter()
+                .filter(|e| e["event"] == "$snapshot")
+                .nth(i)
+        };
         wait_until(|| {
             analytics.flush_blocking();
-            project.events().len() > i
+            snapshot().is_some()
         });
-        decode(&project.events()[i])
+        let frame = snapshot().unwrap();
+        assert_eq!(frame["properties"]["rune_window"], "main");
+        assert_eq!(
+            frame["properties"]["$screen_name"],
+            if i == 0 { "Initial" } else { "Changed" }
+        );
+        decode(&frame)
     }))
 }
 

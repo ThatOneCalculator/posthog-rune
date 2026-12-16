@@ -17,6 +17,8 @@ The [demo](examples/desktop/main.rs) runs a loopback server with an in-memory
 queue and a sample feature flag. No account or credentials are needed. Watch
 the terminal while clicking **Save draft** and **Reset**. Pause analytics and
 save again. The counter still changes while event collection is paused.
+Open **Activity** and choose **Back to drafts**. The terminal shows each
+screen change and the time spent on the previous screen.
 
 To try the click collectors, press **Reset** three times quickly while the
 count is zero, then wait three seconds. The server should receive one
@@ -140,6 +142,86 @@ fn signed_in(analytics: &Analytics, user_id: &str) {
   depends on project token and instance name. Use separate names or
   `Persistence::Directory` for independent apps sharing a token, and
   `Persistence::Memory` for ephemeral storage.
+
+## Automatic screen tracking
+
+Give the adapter a function that reads your app's current route. The
+[desktop demo](examples/desktop/main.rs) does this with a boolean. Apps
+with a router can return a string borrowed from state.
+
+```rust
+let options = PostHog::new(token)
+    .track_screens(true)
+    .screen_resolver(|s: &AppState| s.route.name());
+App::new(spec).posthog(options).run();
+```
+
+A resolver enables tracking by itself. It binds the options to the state
+type, so a function returning these options can use `PostHog<AppState>`.
+The default `PostHog` type still works for options without a resolver.
+Use `.track_screens(false)` last to disable the hooks.
+
+Rune checks the route at the beginning and end of each window's turn,
+including clicks, keyboard events, frames and queued updates. Keep the
+resolver fast and free of side effects. A press that opens Settings belongs
+to the screen where it started. Captures after the turn use Settings.
+Intermediate changes inside a single handler collapse to its final route.
+To change context immediately inside the handler, call
+`s.analytics.screen("Settings")` after committing that route.
+
+| Event | Properties |
+| --- | --- |
+| First `$screen` per window | `$screen_name`, `rune_window` |
+| Subsequent `$screen` | Same fields plus `rune_previous_screen` and `rune_previous_screen_duration_ms` |
+| `rune_screen_leave` on close or quit | `$screen_name`, `rune_window`, `rune_screen_duration_ms`, `rune_reason` (`close` or `quit`) |
+
+Durations measure visible elapsed time using a monotonic clock. A hidden
+window pauses its timer and resolves the latest route when shown. Losing
+focus alone leaves the timer running. Reset and opt-out discard history
+without sending a final event. An abrupt process exit can lose the final
+duration.
+
+Repeated names within a window produce one visit, including manual
+`screen` calls and `track_screen` mounts. A repeated manual call returns
+`CaptureOutcome::Dropped`. Going back to an earlier screen starts a new
+visit. Blank resolver results keep the current screen. `initial_screen` is
+the fallback for the first primary visit. With `track_screens(true)` alone,
+the initial name defaults to the window key and you can navigate with
+mounts or manual calls. With tracking off, the original SDK behavior
+applies, including repeated manual events.
+
+### Shared windows
+
+Use `window_screen_resolver` to select the route by Rune window key. The
+main app observes shared window turns automatically. Add `track_screens()`
+on each shared spec to connect its own hide, show and close hooks. This
+also releases its history so you can reuse the key after closing it.
+
+```rust
+use posthog_rune::PostHogSharedWindowExt;
+use rune::SharedWindowSpec;
+
+let options = PostHog::new(token)
+    .window_screen_resolver(|s: &AppState, key| match key {
+        "main" => s.route.name(),
+        "inspector" => s.inspector.tab_name(),
+        _ => key,
+    });
+let mut app = App::new(spec).posthog(options);
+app.shared_window(
+    SharedWindowSpec::new("inspector", "Inspector", (360., 480.), inspector_view)
+        .track_screens(),
+);
+```
+
+Choose stable screen names and window keys. Both are sent to PostHog.
+Events including heatmap points and exceptions receive the active window's
+context before your SDK `before_send` filters. Background threads and
+captures outside a turn default to `main`. Set `rune_window` on an event to
+target another known window. An explicit `$screen_name` takes precedence.
+Automatic replay follows the main window and uses the screen at frame
+acquisition, even if the SDK finishes encoding after a transition.
+Windows with independent app state need their own installation.
 
 ## Reactive flags
 
@@ -490,9 +572,10 @@ No minidump is uploaded. The OS may independently produce its own crash logs.
 selects another root. Use private application storage. A memory-only SDK
 requires an explicit directory and a stable bootstrap identity across runs.
 The report includes the reason, time, event UUID, hashed identity, original
-session, last observed screen and version. Stack capture adds up to 64
+session, last observed screen, window key when available and version.
+Stack capture adds up to 64
 module names and relative offsets. Server symbolication adds addresses
-and image IDs. Use non-sensitive screen names. The exception sanitizer
+and image IDs. Use non-sensitive screen names and window keys. The exception sanitizer
 runs on recovery, after the local report was written.
 
 The next opted-in launch checks the project, host, instance and identity.
@@ -686,7 +769,9 @@ drop the frame.
 
 The adapter composites RGBA over black, applies masks and submits BGRA to
 the SDK's JPEG encoder. To own scheduling, start the recorder and use
-`Replay::capture` from a transaction without installing the automatic hook.
+`replay.capture_with_context(&s.analytics, tx)` from a transaction without
+installing the automatic hook. The low-level `Replay::capture` takes a raw
+SDK client and has no access to Rune navigation state.
 
 ## Hook ownership
 
@@ -697,7 +782,9 @@ disable its automatic option or register your combined handler afterward.
 | Option | Rune slots | Behavior |
 | --- | --- | --- |
 | `reactive_flags(true)` by default | `on_ready` | Subscribe once via `watch_flags` |
-| `initial_screen(name)` | `on_ready` | Send the named screen per native creation |
+| `initial_screen(name)` | `on_ready` unless automatic tracking is enabled | Send the named screen per native creation or supply the primary fallback |
+| `track_screens(true)` or a screen resolver | `turn_scope_with_key`, `on_visibility`, `on_close`, `on_quit` | Resolve routes, pause timers and finish remaining visits |
+| `SharedWindowSpec::track_screens()` | Shared window's `on_visibility`, `on_close` | Call `screen_visibility_changed(tx.window_key(), visible)` and `screen_window_closed(tx.window_key())` |
 | `dead_clicks(true)` | `on_ready` | Connect the timer to the main window via `watch_dead_clicks` |
 | `deep_link_attribution(true)` | `on_open_url` | Capture the campaign then call `PostHogState::on_open_url` |
 | `track_lifecycle(true)` | `on_ready`, `on_focus`, `on_visibility`, `on_quit` | Opened, focused or blurred, foregrounded or backgrounded, quit |
@@ -720,6 +807,13 @@ app.posthog(options.track_lifecycle(true))
     })
     .run();
 ```
+
+When combining a turn scope, call `Analytics::begin_screen_turn(s, key)`
+after swapping in your per-window state. Call
+`Analytics::end_screen_turn(s, key)` before swapping it out. With lifecycle
+tracking disabled, forward main-window visibility to
+`screen_visibility_changed(None, visible)` and quit to `finish_screens()`.
+For a custom close hook, call `screen_window_closed(tx.window_key())`.
 
 The lifecycle helpers `ready`, `focus_changed` and `visibility_changed` are
 also available for combined hooks. A custom `on_ready` must arrange its own

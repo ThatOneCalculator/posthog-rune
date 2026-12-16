@@ -114,6 +114,21 @@ impl Observer {
         *self.history.lock().unwrap() = History::default();
     }
 
+    pub(crate) fn clear_window(&self, key: &str) {
+        let mut history = self.history.lock().unwrap();
+        if history
+            .burst
+            .as_ref()
+            .is_some_and(|burst| burst.window.as_deref().unwrap_or(crate::screens::MAIN) == key)
+        {
+            history.burst = None;
+        }
+        // Dead click checks use the main app handle exclusively.
+        if key == crate::screens::MAIN {
+            history.pending = None;
+        }
+    }
+
     pub(crate) fn acknowledge(&self) {
         self.history.lock().unwrap().pending = None;
     }
