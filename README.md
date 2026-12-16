@@ -22,8 +22,9 @@ screen change and the time spent on the previous screen.
 
 To try the click collectors, press **Reset** three times quickly while the
 count is zero, then wait three seconds. The server should receive one
-`$rageclick`, a `$dead_click` and three `rune_heatmap` points. On Linux and
-Windows, pass a sample launch link to exercise attribution as well.
+`$rageclick`, a `$dead_click` and three `rune_heatmap` points. Open the
+**Live heatmap** URL printed in the terminal to [see the presses](#heatmap-viewer).
+On Linux and Windows, pass a sample launch link to exercise attribution as well.
 
 ```sh
 cargo run --locked --example desktop -- 'notes://draft?utm_source=demo&utm_campaign=launch'
@@ -319,9 +320,9 @@ screen and consent changes so the adapter can clear its pending observations.
 
 ### Heatmap points
 
-`rune_heatmap` is a custom analytics event for querying or building a viewer.
-It does not populate PostHog's [web heatmaps](https://posthog.com/docs/toolbar/heatmaps).
-Group by screen and `rune_key`, then bucket the coordinates and count events.
+`rune_heatmap` is a custom event for the [local viewer](#heatmap-viewer) or
+your own analysis. It does not populate PostHog's
+[web heatmaps](https://posthog.com/docs/toolbar/heatmaps).
 
 | Properties | Meaning |
 | --- | --- |
@@ -334,6 +335,54 @@ Group by screen and `rune_key`, then bucket the coordinates and count events.
 
 Coordinates start at the top left and are rounded to the nearest thousandth.
 No mouse movement, keystrokes or screenshots are collected by this option.
+
+## Heatmap viewer
+
+Open [tools/heatmap/index.html](tools/heatmap/index.html) directly in a browser
+from your checkout. The viewer starts with synthetic presses over a reference
+image of the desktop demo. It runs offline with no installation or API keys.
+
+![Sample heatmap over the Rune demo, with a ranked list of controls](docs/heatmap.png)
+
+**Live demo.** Run `cargo run --locked --example desktop` and open the
+loopback URL printed at startup. Press **Save draft** or **Reset** in Rune.
+Open **Activity**, then press **Back to drafts**. Use the screen selector to
+see the presses on each screen. A navigation press belongs to the screen it left.
+The viewer refreshes once a second and shows the latest 10,000 heatmap
+points received by the local demo server. **Pause** in the viewer freezes
+the chart. **Pause** in Rune stops collection. The server and its in-memory
+history exist only in the example.
+
+**Your app.** Enable `.heatmaps(true)`, attach a [press observer](#click-collection)
+and give each screen a stable name. In the viewer, click **Get PostHog data**.
+Copy the query into the [PostHog SQL editor](https://posthog.com/docs/sql),
+export the result as CSV and choose **Import data**. The query groups identical
+points and weights them by count. It covers the last 30 days and returns up to
+50,000 rows. Narrow the time range or screen if you reach the limit.
+You can also drop a JSON event array, SDK batch, JSONL file or PostHog query
+response with `columns` and `results` onto the viewer.
+
+- Choose a screen, window, logical size and scroll offset. The viewer starts
+  with the busiest group. It separates windows by `rune_window` when
+  [screen tracking](#automatic-screen-tracking) is enabled. Older exports
+  without window keys remain a separate group. A 2× display uses the same
+  normalized coordinates as a 1× display.
+- **Add screenshot** accepts a local PNG, JPEG or WebP of the selected
+  view. Match its aspect ratio and exclude OS window decorations. The demo
+  includes static Drafts and Activity references at 440 × 420. Imported data
+  starts on a grid. No screenshots are taken automatically.
+- Select a control in the ranking to isolate its presses. **Control** switches
+  to target-relative coordinates for a named control at one size. The viewer
+  crops the window image if the target has a consistent location. Otherwise,
+  use the grid or add a screenshot of the control. Unnamed controls are grouped
+  by role in **Window** view.
+- **Density** uses a smoothed count relative to the busiest spot in the
+  current view. **Points** shows the recorded locations. Hover to see the
+  exact number of presses inside the circle.
+- **Export PNG** saves the current chart, including the visible screenshot.
+  **Save data** saves all loaded points and counts as JSON, without
+  screenshots, control text or user IDs. Both exports can include sensitive
+  information such as app-specific identifiers. Files stay local.
 
 ## Deep link attribution
 
@@ -837,4 +886,5 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked
 ulimit -c 0
 cargo test --locked --workspace --all-features
+node --test tools/heatmap/model.test.cjs
 ```

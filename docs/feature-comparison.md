@@ -55,7 +55,7 @@ clears the saved choice and restores the configured default.
 | Developer labels | Rune · `posthog_label`, test ID or key | DOM attributes including `aria-label` unless masked or excluded | `postHogLabel` and SwiftUI accessibility identifiers |
 | Rage clicks or repeated taps | Rune · Three nearby presses on the same target | Yes | Yes |
 | Dead clicks | Rune · [Delayed UI response check](../README.md#dead-click-detection) on the main window | [Page response detection](https://posthog.com/docs/product-analytics/autocapture) | — |
-| Heatmaps | Rune · [Normalized press points](../README.md#heatmap-points) as custom events, collection only | [Collection and web visualization](https://posthog.com/docs/toolbar/heatmaps) | — |
+| Heatmaps | Rune · [Local viewer](../README.md#heatmap-viewer) for live demo presses and exported events, with window and control overlays | [Collection and web visualization](https://posthog.com/docs/toolbar/heatmaps) | — |
 | Entry attribution | Rune · [Full link URL, optional referrer and first and latest UTM campaigns](../README.md#deep-link-attribution) | Page URL, referrer and campaign parameters | [Full link URL and optional referrer](https://github.com/PostHog/posthog-ios/blob/42bb10d1e53548c399c23a610b7b867247bef33e/PostHog/AppLifeCycle/PostHogDeepLinkHelper.swift#L16-L28) |
 | Push subscriptions and opens | — | — | [APNs token registration and notification opens](https://posthog.com/docs/workflows/push) |
 
