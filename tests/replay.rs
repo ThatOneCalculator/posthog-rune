@@ -909,3 +909,72 @@ fn pending_input_is_never_reassigned_across_session_consent_or_screen_changes() 
         );
     }
 }
+
+#[cfg(feature = "surveys")]
+#[test]
+fn native_survey_answers_are_private_even_in_an_unmasked_window() {
+    let project = Project::with_surveys(|| {
+        serde_json::json!({"surveys":[{
+            "id":"test","type":"api","name":"Feedback",
+            "questions":[{"id":"comment","type":"open","question":"How did it go?"}]
+        }]})
+    });
+    let config = Replay::window()
+        .mask_all_text_inputs(false)
+        .mask_all_images(false)
+        .capture_pointer(true)
+        .capture_keyboard(true);
+    let size = (500., 400.);
+    let app = App::new(AppSpec::new("App", size, Analytics::default, |s, cx| {
+        col()
+            .w_full()
+            .h_full()
+            .fill(Color::WHITE)
+            .replay_unmask()
+            .with_surveys(cx, s)
+    }))
+    .posthog(
+        project
+            .options()
+            .surveys(true)
+            .configure(|c| c.session_replay.throttle_delay = Duration::ZERO)
+            .session_replay(config.clone()),
+    );
+    let mut rt = app.headless_runtime(size, Env::new(true, 1.));
+    rt.frame(0.);
+    assert!(rt.state.show_survey("test"));
+    wait_until(|| {
+        rt.frame(0.);
+        rt.state.session_replay().is_active()
+            && rt.state.survey_status() == posthog_rune::SurveyStatus::Visible
+    });
+    rt.click("ph-survey-input");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("PRIVATE draft".into()),
+        mods: Default::default(),
+    });
+    rt.frame(0.);
+    let (x, y) = rt.find("ph-survey-input").unwrap();
+    pointer(&mut rt, x, y, Some(true));
+    pointer(&mut rt, x, y, Some(false));
+    rt.frame(0.);
+    rt.state.flush_blocking();
+    let image = capture_window(&project, &rt, &config);
+    image.white(40, 40);
+    image.black(x as usize, y as usize);
+    image.black(200, 380);
+    let events = project.events();
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("PRIVATE draft")
+    );
+    let records = events.last().unwrap()["properties"]["$snapshot_data"]
+        .as_array()
+        .unwrap();
+    assert!(
+        !records
+            .iter()
+            .any(|r| r["type"] == 3 || r["data"]["tag"] == "rune:keyboard")
+    );
+}

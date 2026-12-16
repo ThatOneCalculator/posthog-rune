@@ -2,7 +2,7 @@
 
 Rune covers custom events, identity, sessions, consent and feature flags. The
 largest differences are in automatic interaction tracking, replay, crash
-reporting and built-in UI such as surveys.
+reporting and how apps trigger surveys.
 
 This compares [posthog-rune 0.1.0](../Cargo.toml) with the documented
 [JavaScript web SDK](https://posthog.com/docs/libraries/js) and
@@ -18,7 +18,7 @@ resolved to version 1.21.1 in [Cargo.lock](../Cargo.lock). The
 
 Installing `.posthog(...)` enables reactive flag updates and bounded quit
 cleanup by default. Lifecycle events, screen names, interaction tracking,
-link attribution, panic reports, native crashes and replay each require explicit setup in the app.
+link attribution, panic reports, native crashes, replay and surveys each require explicit setup in the app.
 
 ## Events, identity and delivery
 
@@ -97,7 +97,7 @@ will never record an experiment exposure. [See reactive flags](../README.md#reac
 | Structured log ingestion | — | Logger and `captureLog` | Logger and `captureLog` |
 | Automatic tracing headers | — | [Configured request hosts](https://posthog.com/docs/libraries/js/config) | Configured `URLSession` hosts |
 | Web Vitals | — | Yes | — |
-| Surveys | — | Popovers and custom UI | Standard mobile UI or custom delegate |
+| Surveys | Rune · [App-triggered native API surveys](surveys.md) | Popovers and custom UI | Standard mobile UI or custom delegate |
 | Product tours | — | [Web tours](https://posthog.com/docs/libraries/js/1.x.x) | — |
 | Toolbar and support widget | — | Web extensions | — |
 | Dedicated AI event queue | — | — | `captureAi` |

@@ -4,6 +4,12 @@ use rune::{AnyPressHandler, El, Tx};
 
 /// Analytics helpers for [`El`].
 pub trait PostHogElExt {
+    /// Mount the app's native survey popover on the full-window root.
+    /// Call on one root per app. This does not fetch or display a survey
+    /// until [`Analytics::show_survey`] receives an explicit trigger.
+    #[cfg(feature = "surveys")]
+    fn with_surveys<S: PostHogState>(self, cx: &rune::Cx<S>, analytics: &Analytics) -> Self;
+
     /// Capture a named event after a successful press handler. Finish with
     /// [`Tracked::on_press`] or [`Tracked::on_press_tx`] to get the element back.
     fn track(self, event: &'static str) -> Tracked;
@@ -101,6 +107,11 @@ impl Tracked {
 }
 
 impl PostHogElExt for El {
+    #[cfg(feature = "surveys")]
+    fn with_surveys<S: PostHogState>(self, cx: &rune::Cx<S>, analytics: &Analytics) -> Self {
+        self.children(analytics.survey_view(cx))
+    }
+
     fn track(self, event: &'static str) -> Tracked {
         Tracked {
             element: self,

@@ -39,6 +39,8 @@ mod interactions;
 #[cfg(feature = "session-replay")]
 mod replay;
 mod screens;
+#[cfg(feature = "surveys")]
+mod surveys;
 
 pub use app::{PostHogAppExt, PostHogState};
 pub use element::{PostHogElExt, Tracked};
@@ -49,6 +51,8 @@ pub use posthog::{FlagValue, PostHogError, stateful};
 #[cfg(feature = "session-replay")]
 pub use replay::{Replay, ReplaySource, WindowReplay};
 pub use screens::PostHogSharedWindowExt;
+#[cfg(feature = "surveys")]
+pub use surveys::SurveyStatus;
 
 use interactions::{Observer, PressOptions};
 use stateful::{Client, Config, FeatureFlagResult};
@@ -79,6 +83,8 @@ struct Options {
     reactive_flags: bool,
     initial_screen: Option<&'static str>,
     screens: screens::Registration,
+    #[cfg(feature = "surveys")]
+    surveys: bool,
     #[cfg(feature = "session-replay")]
     replay: Option<ReplaySource>,
     #[cfg(feature = "session-replay")]
@@ -107,6 +113,8 @@ impl PostHog {
                 deep_links: false,
                 reactive_flags: true,
                 initial_screen: None,
+                #[cfg(feature = "surveys")]
+                surveys: false,
                 #[cfg(feature = "session-replay")]
                 replay: None,
             },
@@ -248,6 +256,8 @@ pub struct Analytics {
     observer: Option<Arc<Observer>>,
     attribution: Option<Arc<attribution::Attribution>>,
     screens: Option<Arc<screens::Tracker>>,
+    #[cfg(feature = "surveys")]
+    surveys: Option<surveys::Surveys>,
     #[cfg(feature = "session-replay")]
     replay_state: Option<Arc<replay::WindowState>>,
 }
@@ -269,6 +279,8 @@ impl Analytics {
             observer: None,
             attribution: None,
             screens: None,
+            #[cfg(feature = "surveys")]
+            surveys: None,
             #[cfg(feature = "session-replay")]
             replay_state: None,
         }
@@ -280,6 +292,8 @@ impl Analytics {
         #[cfg(feature = "native-crashes")]
         self.stop_native(true);
         self.client.opt_out();
+        #[cfg(feature = "surveys")]
+        self.cancel_survey();
         self.reset_screens();
         self.clear_presses();
     }
@@ -298,6 +312,8 @@ impl Analytics {
         #[cfg(feature = "native-crashes")]
         self.stop_native(true);
         self.client.reset();
+        #[cfg(feature = "surveys")]
+        self.cancel_survey();
         self.reset_screens();
         self.errors.set_active(!self.client.is_opt_out());
         #[cfg(feature = "native-crashes")]
@@ -307,7 +323,13 @@ impl Analytics {
     /// Identify a user without carrying pending presses across identities.
     pub fn identify(&self, input: impl Into<stateful::Identify>) {
         self.clear_presses();
+        #[cfg(feature = "surveys")]
+        let previous = self.get_distinct_id();
         self.client.identify(input);
+        #[cfg(feature = "surveys")]
+        if self.get_distinct_id() != previous {
+            self.cancel_survey();
+        }
         #[cfg(feature = "native-crashes")]
         self.refresh_native_identity();
     }
@@ -326,6 +348,8 @@ impl Analytics {
     /// Finish tracked visits and detach any crash monitor before waiting
     /// for SDK shutdown. Pass `None` to use the configured timeout.
     pub fn shutdown_blocking(&self, timeout: Option<Duration>) -> stateful::DrainReport {
+        #[cfg(feature = "surveys")]
+        self.stop_surveys();
         self.finish_screens();
         #[cfg(feature = "native-crashes")]
         self.stop_native(false);

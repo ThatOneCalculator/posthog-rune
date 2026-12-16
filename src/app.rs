@@ -61,6 +61,10 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
         }
         #[cfg(feature = "native-crashes")]
         options.errors.prepare_native(&mut options.config);
+        #[cfg(feature = "surveys")]
+        let surveys = options
+            .surveys
+            .then(|| crate::surveys::Surveys::new(&options.config, self.handle()));
         let client = Arc::new(Client::init_blocking(options.config));
         if client.is_disabled() {
             return self;
@@ -74,6 +78,8 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             observer: Observer::new(options.presses),
             attribution,
             screens,
+            #[cfg(feature = "surveys")]
+            surveys,
             #[cfg(feature = "session-replay")]
             replay_state: options.replay_state.install(options.replay.as_ref()),
         };

@@ -36,6 +36,10 @@ the window, click **Save draft** and press Tab. The demo prints frame sizes
 and counts of pointer and keyboard records alongside event names. It keeps
 screenshots in memory and sends them only to the local server.
 
+To try the [native survey gallery](#native-surveys), run
+`cargo run --locked --features surveys --example survey`. Its nine examples
+use the same local, in-memory server and require no credentials.
+
 ## Add to an existing app
 
 For a sibling checkout, add these dependencies to the app's manifest.
@@ -240,6 +244,41 @@ actual use, `s.analytics.feature_flag("new-editor").is_enabled()` uses the
 SDK's exposure policy. Call `reload_feature_flags()` to request a refresh.
 Override `PostHogState::on_flags_changed` for additional UI changes or use
 `configure` to register SDK diagnostic callbacks.
+
+## Native surveys
+
+Enable the Cargo feature `surveys`, create an [API survey](https://posthog.com/docs/surveys/surfaces/api)
+in PostHog, and use its ID in your app. The adapter renders native Rune
+controls following the PostHog JS survey design. The app chooses when to ask.
+
+```rust
+use posthog_rune::{Analytics, PostHog, PostHogAppExt, PostHogElExt};
+use rune::{App, AppSpec, Cx, El, col, el, text};
+
+fn view(analytics: &Analytics, cx: &mut Cx<Analytics>) -> El {
+    let feedback = el().key("feedback").role("button").label("Leave feedback")
+        .focusable(true).press_on_return()
+        .size(150., 44.).center().child(text("Leave feedback"))
+        .on_press(|a: &mut Analytics| {
+            a.show_survey("your-survey-id");
+        });
+    col().w_full().h_full().center()
+        .child(feedback).with_surveys(cx, analytics)
+}
+
+fn main() {
+    let token = std::env::var("POSTHOG_PROJECT_TOKEN").unwrap();
+    let spec = AppSpec::new("Editor", (800., 600.), Analytics::default, view);
+    let app = App::new(spec).posthog(PostHog::new(token).surveys(true));
+    app.run();
+}
+```
+
+Call `analytics.show_survey("your-survey-id")` from an action or completion
+handler, for example after a successful export. With a custom `PostHogState`,
+use `.with_surveys(cx, &s.analytics)` on the full-window root. The host uses no
+global app hook. Read [survey setup and behavior](docs/surveys.md) for question
+types, targeting, privacy, a visual comparison and verification instructions.
 
 ## Click collection
 

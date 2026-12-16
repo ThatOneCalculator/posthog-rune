@@ -1,0 +1,183 @@
+{
+  "surveys": [
+    {
+      "id": "export", "name": "File export rating", "type": "api", "schedule": "always", "current_iteration": 0,
+      "appearance": {
+        "displayThankYouMessage": true,
+        "thankYouMessageHeader": "Thank you for your feedback!"
+      },
+      "questions": [
+        {
+          "id": "ease",
+          "type": "rating",
+          "question": "How easy was it to export your file?",
+          "display": "number",
+          "scale": 5,
+          "lowerBoundLabel": "Very difficult",
+          "upperBoundLabel": "Very easy"
+        }
+      ]
+    },
+    {
+      "id": "nps", "name": "NPS", "type": "api", "schedule": "always", "current_iteration": 0,
+      "appearance": {
+        "displayThankYouMessage": true,
+        "thankYouMessageHeader": "Thank you for your feedback!"
+      },
+      "questions": [
+        {
+          "id": "recommend",
+          "type": "rating",
+          "question": "How likely are you to recommend this app to a friend or colleague?",
+          "display": "number",
+          "scale": 10,
+          "lowerBoundLabel": "Not at all likely",
+          "upperBoundLabel": "Extremely likely"
+        }
+      ]
+    },
+    {
+      "id": "emoji", "name": "Satisfaction", "type": "api", "schedule": "always", "current_iteration": 0,
+      "appearance": {
+        "displayThankYouMessage": true,
+        "thankYouMessageHeader": "Thank you for your feedback!"
+      },
+      "questions": [
+        {
+          "id": "satisfaction",
+          "type": "rating",
+          "question": "How satisfied are you?",
+          "display": "emoji",
+          "scale": 5
+        }
+      ]
+    },
+    {
+      "id": "thumbs", "name": "Thumbs", "type": "api", "schedule": "always", "current_iteration": 0,
+      "appearance": {
+        "displayThankYouMessage": true,
+        "thankYouMessageHeader": "Thank you for your feedback!"
+      },
+      "questions": [
+        {
+          "id": "satisfaction",
+          "type": "rating",
+          "question": "How satisfied are you?",
+          "display": "emoji",
+          "scale": 2
+        }
+      ]
+    },
+    {
+      "id": "single_choice", "name": "Single choice", "type": "api", "schedule": "always", "current_iteration": 0,
+      "appearance": {
+        "displayThankYouMessage": true,
+        "thankYouMessageHeader": "Thank you for your feedback!"
+      },
+      "questions": [
+        {
+          "id": "source",
+          "type": "single_choice",
+          "question": "How did you hear about us?",
+          "description": "Select an option below.",
+          "choices": [
+            "Search engine",
+            "Word of mouth",
+            "Other"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "multiple_choice", "name": "Multiple choice", "type": "api", "schedule": "always", "current_iteration": 0,
+      "appearance": {
+        "displayThankYouMessage": true,
+        "thankYouMessageHeader": "Thank you for your feedback!"
+      },
+      "questions": [
+        {
+          "id": "source",
+          "type": "multiple_choice",
+          "question": "How did you hear about us?",
+          "description": "Select an option below.",
+          "choices": [
+            "Search engine",
+            "Word of mouth",
+            "Other"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "open", "name": "Open text", "type": "api", "schedule": "always", "current_iteration": 0,
+      "appearance": {
+        "displayThankYouMessage": true,
+        "thankYouMessageHeader": "Thank you for your feedback!",
+        "disableAutofocus": true
+      },
+      "questions": [
+        {
+          "id": "source",
+          "type": "open",
+          "question": "How did you hear about us?",
+          "description": "Tell us in your own words."
+        }
+      ]
+    },
+    {
+      "id": "flow", "name": "Multi-step survey", "type": "api", "schedule": "always", "current_iteration": 0,
+      "appearance": {
+        "displayThankYouMessage": true,
+        "thankYouMessageHeader": "Thank you for your feedback!",
+        "disableAutofocus": true,
+        "allowGoBack": true,
+        "displayIntroScreen": true,
+        "introScreenHeader": "Two quick questions"
+      },
+      "questions": [
+        {
+          "id": "platform",
+          "type": "single_choice",
+          "question": "Which do you prefer?",
+          "choices": [
+            "Desktop",
+            "Web",
+            "Other"
+          ],
+          "hasOpenChoice": true,
+          "buttonText": "Next"
+        },
+        {
+          "id": "feedback",
+          "type": "open",
+          "question": "What could we improve?",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "id": "link", "name": "Link · dark theme", "type": "api", "schedule": "always", "current_iteration": 0,
+      "appearance": {
+        "displayThankYouMessage": true,
+        "thankYouMessageHeader": "Thank you for your feedback!",
+        "backgroundColor": "#15161a",
+        "borderColor": "#46474d",
+        "submitButtonColor": "#f9bd2b",
+        "submitButtonTextColor": "#15161a",
+        "borderRadius": "14px",
+        "boxPadding": "16px 20px",
+        "outlineColor": "#f9bd2b"
+      },
+      "questions": [
+        {
+          "id": "docs",
+          "type": "link",
+          "question": "Want to learn more about surveys?",
+          "description": "View the guide on posthog.com.",
+          "buttonText": "Open documentation",
+          "link": "https://posthog.com/docs/surveys"
+        }
+      ]
+    }
+  ]
+}

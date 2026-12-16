@@ -26,6 +26,14 @@ impl LocalProject {
         available: impl Fn() -> bool + Send + 'static,
         receive: impl Fn(Value) + Send + 'static,
     ) -> Self {
+        Self::with_endpoints(available, || json!({"surveys":[]}), receive)
+    }
+
+    pub fn with_endpoints(
+        available: impl Fn() -> bool + Send + 'static,
+        surveys: impl Fn() -> Value + Send + 'static,
+        receive: impl Fn(Value) + Send + 'static,
+    ) -> Self {
         let server = Arc::new(Server::http(("127.0.0.1", 0)).unwrap());
         let listener = server.clone();
         let worker = thread::spawn(move || {
@@ -39,6 +47,12 @@ impl LocalProject {
                     "/array/phc_test/config" => json!({
                         "hasFeatureFlags": true, "sessionRecording": {"enabled": true}
                     }),
+                    "/api/surveys/"
+                        if req.url() == "/api/surveys/?token=phc_test"
+                            && req.method() == &tiny_http::Method::Get =>
+                    {
+                        surveys()
+                    }
                     "/flags/" => json!({"featureFlags": {"editor": "treatment"}}),
                     "/i/v1/analytics/events" => {
                         let body: Value = serde_json::from_reader(req.as_reader()).unwrap();

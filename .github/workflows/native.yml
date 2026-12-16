@@ -38,8 +38,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libfontconfig1-dev
       - name: Check the helper and adapter
         run: cargo check --locked --workspace --all-targets --all-features
-      - name: Test navigation, click collectors and the live heatmap feed
-        run: cargo test --locked --all-features --test navigation --test collectors
+      - name: Test navigation, surveys, click collectors and the live heatmap feed
+        run: cargo test --locked --all-features --test navigation --test collectors --test surveys
       - name: Test exception capture and crash recovery
         shell: bash
         run: |

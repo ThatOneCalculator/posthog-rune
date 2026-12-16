@@ -21,6 +21,19 @@ impl Project {
         Self { server, events }
     }
 
+    #[cfg(feature = "surveys")]
+    #[allow(dead_code)] // This module is compiled separately for each integration test.
+    pub fn with_surveys(surveys: impl Fn() -> Value + Send + 'static) -> Self {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let server = LocalProject::with_endpoints(
+            || true,
+            surveys,
+            move |event| sink.lock().unwrap().push(event),
+        );
+        Self { server, events }
+    }
+
     pub fn options(&self) -> PostHog {
         self.server.options()
     }

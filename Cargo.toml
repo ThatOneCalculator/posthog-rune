@@ -26,12 +26,17 @@ required-features = ["session-replay"]
 name = "native_crash_check"
 required-features = ["native-crashes"]
 
+[[example]]
+name = "survey"
+required-features = ["surveys"]
+
 [features]
 default = ["tls"]
-tls = ["posthog/tls"]
-tls-no-provider = ["posthog/tls-no-provider"]
+tls = ["posthog/tls", "reqwest?/rustls"]
+tls-no-provider = ["posthog/tls-no-provider", "reqwest?/rustls-no-provider"]
 session-replay = ["posthog/session-replay"]
 native-crashes = ["dep:posthog-rune-crash", "dep:chrono", "dep:directories-next", "dep:sha2"]
+surveys = ["dep:chrono", "dep:directories-next", "dep:reqwest", "dep:serde", "dep:sha2"]
 
 [dependencies]
 backtrace = "0.3.77"
@@ -40,7 +45,9 @@ directories-next = { version = "2", optional = true }
 findshlibs = "0.10.2"
 posthog = { version = "1.21.1", default-features = false, features = ["stateful"] }
 posthog-rune-crash = { path = "crates/posthog-rune-crash", optional = true }
+reqwest = { version = "0.13", optional = true, default-features = false, features = ["blocking"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca", default-features = false }
+serde = { version = "1", optional = true, features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.10", optional = true }
 unicode-segmentation = "1"
