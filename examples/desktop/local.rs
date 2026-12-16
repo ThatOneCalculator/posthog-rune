@@ -39,6 +39,16 @@ impl LocalProject {
         let worker = thread::spawn(move || {
             let mut viewer = heatmap::Viewer::default();
             for mut req in listener.incoming_requests() {
+                #[cfg(feature = "surveys")]
+                if req.url() == "/survey-preview.png" {
+                    let _ = req.respond(
+                        Response::from_data(include_bytes!("../../docs/heatmap.png").as_slice())
+                            .with_header(
+                                tiny_http::Header::from_bytes("Content-Type", "image/png").unwrap(),
+                            ),
+                    );
+                    continue;
+                }
                 if req.url().starts_with("/heatmap/") {
                     viewer.serve(req, &listener.server_addr().to_string());
                     continue;

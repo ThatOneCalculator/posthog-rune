@@ -125,6 +125,23 @@
       ]
     },
     {
+      "id": "rich", "name": "Rich text and images", "type": "api", "schedule": "always", "current_iteration": 0,
+      "appearance": {
+        "displayThankYouMessage": true,
+        "thankYouMessageHeader": "Thanks for helping!",
+        "thankYouMessageDescriptionContentType": "html",
+        "thankYouMessageDescription": "See how to <a href=\"https://posthog.com/docs/heatmaps\">read a heatmap</a>."
+      },
+      "questions": [
+        {
+          "id": "preview", "type": "rating", "scale": 5, "display": "number",
+          "question": "How useful is this heatmap?",
+          "descriptionContentType": "html",
+          "description": "<img src=\"/survey-preview.png\" width=\"100%\" alt=\"Heatmap of the Rune desktop editor\"><strong>Warmer</strong> colors show <u>more clicks</u>.<br><em>Rate this view from 1 to 5.</em>"
+        }
+      ]
+    },
+    {
       "id": "flow", "name": "Multi-step survey", "type": "api", "schedule": "always", "current_iteration": 0,
       "appearance": {
         "displayThankYouMessage": true,

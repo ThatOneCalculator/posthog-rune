@@ -6,10 +6,10 @@ and appearance. Rune draws and handles the controls. There is no WebView or
 JavaScript dependency in the app.
 
 Try the [gallery](../examples/survey/main.rs) with
-`cargo run --locked --features surveys --example survey`. It serves nine
+`cargo run --locked --features surveys --example survey`. It serves ten
 [sample definitions](../examples/survey/surveys.json) on loopback and prints
-event names. The link question and the PostHog branding open a browser only
-when activated.
+event names. **Rich text and images** loads its example image from that same
+server. Links and PostHog branding open a browser only when activated.
 
 ## Install and trigger
 
@@ -54,7 +54,7 @@ or display at a time. Use `survey_status()` to inspect the result.
 | `Unavailable` | The project did not return a running survey with this ID. |
 | `Ineligible` | A flag, wait period or prior interaction prevented display. |
 | `Unsupported` | The definition contains an unsupported question, condition or flow. |
-| `Failed` | The request or response decoding failed. A later trigger can retry. |
+| `Failed` | The definition request, decoding or required flag preload failed. A later trigger can retry. |
 
 The adapter fetches `GET /api/surveys/?token=…` on demand from the SDK's host.
 Forward this path when using a proxy. Definitions are not cached for offline
@@ -76,6 +76,13 @@ activates a focused button. Use Ctrl+Enter or Cmd+Enter to submit multiline
 text. Escape clears a focused **Other** input or dismisses a closable card.
 Set `disableAutofocus` to keep open questions from taking keyboard focus.
 
+Set `appearance.shuffleQuestions` to randomize the order once per presentation.
+As in [posthog-js](https://github.com/PostHog/posthog-js/blob/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3/packages/browser-common/src/surveys/surveys-extension-utils.tsx#L636-L665),
+branching or partial responses preserve the configured question order.
+Set `shuffleOptions` on a choice question to shuffle its options. **Other**
+stays last. Back restores the same order and draft. Branch destinations and
+answer IDs always refer to the original definition.
+
 The adapter checks linked flags and variants, targeting flags and internal
 targeting flags against the SDK cache without recording experiment exposures.
 Leave flag preloading enabled or populate the cache before triggering. Missing
@@ -84,15 +91,53 @@ another prompt for that person and iteration. An `always` schedule bypasses
 that suppression and the internal flag. A configured wait period applies
 across surveys.
 
-Use the API surface for explicit app triggers. Web popovers, feedback tabs,
-URL, DOM, device and event conditions, and shuffled questions are unsupported.
+To target an operating system, link the survey to a feature flag. In the
+flag's release conditions, match the person property `desktop_os` to
+`macos`, `windows` or `linux`. Enabling `.surveys(true)` supplies Rust's
+`std::env::consts::OS` to the SDK's flag evaluations, including after reset.
+This does not send a person update. With preloading off, reload flags before
+showing a targeted survey or supply bootstrap values for the current OS.
+The survey device type **Desktop** covers several operating systems.
+
+Use the API surface for explicit app triggers. Web popovers, feedback tabs
+and URL, DOM, device and event conditions are unsupported.
 The host honors card position, pixel padding and width, corner radius,
 colors, action labels, branding, popup delay and automatic thank-you dismissal.
-It uses the app's sans-serif font and the survey's base language. Descriptions
-render as plain text. The host does not interpret arbitrary CSS or HTML.
+It uses the app's sans-serif font and the survey's base language.
+
+## Rich descriptions and images
+
+Choose **HTML** in PostHog for a question, introduction or thank-you
+description. **Text** preserves literal markup. Legacy descriptions without
+a content type follow the [JavaScript HTML behavior](https://github.com/PostHog/posthog-js/blob/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3/packages/browser-common/src/surveys/components/QuestionHeader.tsx).
+Titles, choices and button labels remain plain text.
+
+```html
+<img src="https://example.com/preview.png" width="100%" alt="Export preview">
+<strong>Does this look right?</strong><br>
+Please check the <u>file name</u> before continuing.
+```
+
+Rune draws bold, italic, underline, strikethrough, highlights, inline code,
+headings, breaks and links. Rune Kit handles preformatted code, simple lists
+and quotes. Unsupported formatting keeps readable text. Tables become rows
+of text. Scripts, embedded pages, event handlers and external stylesheets
+are ignored. Text and image links open HTTP(S) or email targets on activation.
+
+The visible page loads HTTP(S) images asynchronously. Relative paths resolve
+against the survey endpoint with its token removed. Base64 and percent-encoded image data URLs
+also work. The image keeps its aspect ratio and fits inside the card. Alt
+text supplies the accessibility label and appears if loading fails.
+`analytics.survey_images_loading()` reports pending work while the controls
+remain usable. Downloads are limited to 8 MiB each, with a 64 MiB decoded
+image budget per presentation. The cache is released when the survey closes.
 
 ## Data and privacy
 
+- An image host receives a request from the respondent's device. The
+  adapter adds no project token, cookies or referrer. Use public image URLs
+  and avoid personal data in their paths or query strings. Skipped pages
+  make no requests. Closing the survey discards late image results.
 - `survey shown` fires once when the card mounts. `survey dismissed` records
   a close before a submission. Closing the thank-you page adds no event.
 - `survey sent` includes `$survey_id`, `$survey_iteration`, a stable
@@ -119,7 +164,7 @@ These are actual captures of the browser preview on the left and the
 Rune gallery on the right. Fonts, antialiasing, shadows and native text
 editing can differ by engine and OS.
 
-![PostHog JS and Rune side by side for a rating, faces, radio choices and a thank-you message](surveys.png)
+![PostHog JS and Rune side by side for a rating, faces, radio choices, a heatmap image and a thank-you message](surveys.png)
 
 To reproduce the comparison on Linux or macOS with Node and Chromium, run
 these commands from the repository root. The JS tools stay under `target`.
@@ -134,7 +179,7 @@ NODE_PATH="$PWD/target/survey-js/node_modules" node scripts/compare-surveys.cjs 
 The [script](../scripts/compare-surveys.cjs) loads the official preview bundle
 locally and blocks outbound browser requests. It drives native controls with
 Rune's headless runner. Open `target/survey-comparison/index.html` to review
-all 16 pairs. The check compares the rightmost 360 × 520 pixels, including
+all 18 pairs. The check compares the rightmost 360 × 520 pixels, including
 the background. It counts pixels with a difference greater than 32 on any
 RGB channel. A difference across 5% or more of the region fails the check.
 Review the images for small differences that this threshold can miss.

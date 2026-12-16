@@ -1,6 +1,7 @@
 //! Native counterpart of posthog-js 1.462.0's SurveyPopup, QuestionTypes,
 //! BottomSection and ConfirmationMessage. Measurements are CSS pixels in
 //! the reference, logical points here. See assets/ for attribution.
+mod description;
 use super::definition::{Kind, Question};
 use super::form::{Action, Form, Key, Page};
 use super::style::{Style, label};
@@ -110,16 +111,10 @@ impl Card<'_> {
                     .child(self.footer::<S>(Some(q)))
             }
             Page::Intro | Page::Thanks => {
-                let (heading, description) = if self.form.page == Page::Thanks {
-                    (
-                        label(&self.a["thankYouMessageHeader"], "Thank you!"),
-                        &self.a["thankYouMessageDescription"],
-                    )
+                let heading = if self.form.page == Page::Thanks {
+                    label(&self.a["thankYouMessageHeader"], "Thank you!")
                 } else {
-                    (
-                        label(&self.a["introScreenHeader"], ""),
-                        &self.a["introScreenDescription"],
-                    )
+                    label(&self.a["introScreenHeader"], "")
                 };
                 let mut heading_box = col().w_full().gap(8.);
                 if !heading.is_empty() {
@@ -130,13 +125,8 @@ impl Card<'_> {
                             .align(Align::Center),
                     );
                 }
-                if let Some(d) = description.as_str().filter(|s| !s.is_empty()) {
-                    heading_box = heading_box.child(
-                        line(d, 14., 400., 16., c.text.alpha(0.8))
-                            .wrap()
-                            .w_full()
-                            .align(Align::Center),
-                    );
+                if let Some(d) = self.description::<S>(true) {
+                    heading_box = heading_box.child(d);
                 }
                 body.gap(24.)
                     .child(heading_box)
@@ -183,8 +173,8 @@ impl Card<'_> {
             .w_full()
             .gap(4.)
             .child(line(&q.question, 14., 500., 16., c.text).wrap().w_full());
-        if let Some(d) = q.description.as_ref().filter(|d| !d.is_empty()) {
-            header = header.child(line(d, 13., 400., 15., c.text.alpha(0.8)).wrap().w_full());
+        if let Some(d) = self.description::<S>(false) {
+            header = header.child(d);
         }
         if matches!(q.kind, Kind::Open { .. }) {
             header = header.py(1.);
@@ -211,6 +201,7 @@ impl Card<'_> {
                 has_open_choice,
             } => self.choices::<S>(
                 choices,
+                &q.choice_order,
                 *has_open_choice,
                 matches!(q.kind, Kind::SingleChoice { .. }),
             ),
@@ -333,7 +324,13 @@ impl Card<'_> {
         section
     }
 
-    fn choices<S: PostHogState>(&self, choices: &[String], open: bool, single: bool) -> El {
+    fn choices<S: PostHogState>(
+        &self,
+        choices: &[String],
+        order: &[usize],
+        open: bool,
+        single: bool,
+    ) -> El {
         let c = &self.style;
         let mut list = col()
             .w_full()
@@ -342,7 +339,8 @@ impl Card<'_> {
             .max_h(256.)
             .scroll(ScrollSpec::default())
             .role(if single { "radiogroup" } else { "group" });
-        for (i, choice) in choices.iter().enumerate() {
+        for &i in order {
+            let choice = &choices[i];
             let checked = self.form.draft.choices.contains(&i);
             let other = open && i + 1 == choices.len();
             let mut mark = el()

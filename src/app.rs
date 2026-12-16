@@ -64,10 +64,14 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
         #[cfg(feature = "surveys")]
         let surveys = options
             .surveys
-            .then(|| crate::surveys::Surveys::new(&options.config, self.handle()));
+            .then(|| crate::surveys::Surveys::new(&mut options.config, self.handle()));
         let client = Arc::new(Client::init_blocking(options.config));
         if client.is_disabled() {
             return self;
+        }
+        #[cfg(feature = "surveys")]
+        if let Some(host) = &surveys {
+            host.connect(&client);
         }
         if options.panics {
             options.errors.enable_panic_traces(!client.is_opt_out());

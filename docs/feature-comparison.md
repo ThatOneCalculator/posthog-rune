@@ -2,11 +2,11 @@
 
 Rune covers custom events, identity, sessions, consent and feature flags. The
 largest differences are in automatic interaction tracking, replay, crash
-reporting and how apps trigger surveys.
+reporting and in-app UI.
 
 This compares [posthog-rune 0.1.0](../Cargo.toml) with the documented
 [JavaScript web SDK](https://posthog.com/docs/libraries/js) and
-[iOS SDK](https://posthog.com/docs/libraries/ios) as of December 15, 2026.
+[iOS SDK](https://posthog.com/docs/libraries/ios) as of December 16, 2026.
 It describes available features. Some require enabling a project setting,
 SDK option or extension. **—** means no built-in equivalent was found in
 this crate or the linked SDK documentation.
@@ -76,7 +76,9 @@ when the save finishes.
 | Person and group targeting properties | SDK · Yes | Yes | Yes |
 | Read without recording exposure | Rune · `analytics.flag(key)` | `send_event: false` | `sendFeatureFlagEvent: false` |
 | [A/B experiments](https://posthog.com/docs/experiments/installation) | SDK · Flag variants, exposure events and custom goals | Flag variants and web experiments | Flag variants and events |
-| Early access enrollment API | — | [List features and change enrollment](https://posthog.com/docs/libraries/js/1.x.x) | — |
+| [Early Access Features](https://posthog.com/docs/feature-flags/early-access-feature-management) · catalog and enrollment | —<br>**Proposed** · List features by stage and let each user opt in or out | [`getEarlyAccessFeatures` and `updateEarlyAccessFeatureEnrollment`](https://posthog.com/docs/libraries/js/1.x.x) | — |
+| Early Access Features · preview panel | —<br>**Proposed** · Show previews and collect interest in upcoming features | [Previews and Coming soon](https://posthog.com/docs/feature-flags/early-access-feature-management) | — |
+| Early Access Features · check access after enrollment | SDK · `feature_flag` and Rune · `flag` read the linked flag | `isFeatureEnabled` | [`isFeatureEnabled`](https://posthog.com/docs/feature-flags/installation/ios) |
 
 **Counting exposures in Rune.** Read `flag(key)` while rendering. When a
 user actually encounters a feature, use `feature_flag(key).get()` to apply
@@ -97,9 +99,11 @@ will never record an experiment exposure. [See reactive flags](../README.md#reac
 | Structured log ingestion | — | Logger and `captureLog` | Logger and `captureLog` |
 | Automatic tracing headers | — | [Configured request hosts](https://posthog.com/docs/libraries/js/config) | Configured `URLSession` hosts |
 | Web Vitals | — | Yes | — |
-| Surveys | Rune · [App-triggered native API surveys](surveys.md) | Popovers and custom UI | Standard mobile UI or custom delegate |
+| Surveys | Rune · [App-triggered native API surveys](surveys.md) with [rich descriptions and images](surveys.md#rich-descriptions-and-images), shuffling and linked flags | Popovers and custom UI | Standard mobile UI or custom delegate |
 | Product tours | — | [Web tours](https://posthog.com/docs/libraries/js/1.x.x) | — |
-| Toolbar and support widget | — | Web extensions | — |
+| [Support](https://posthog.com/docs/support) · conversations and tickets | —<br>**Proposed** · Authenticate each user, send and receive messages, and reopen their threads | [`posthog.conversations`](https://posthog.com/docs/support/javascript-api) sends messages, reads threads and lists tickets | — |
+| Support · chat widget | —<br>**Proposed** · Add a native launcher, ticket history and unread indicators | [Launcher, chat panel and theming](https://posthog.com/docs/support/widget) | — |
+| Toolbar | — | [Web toolbar](https://posthog.com/docs/toolbar) | — |
 | Dedicated AI event queue | — | — | `captureAi` |
 
 **Replay in Rune.** The [recorder](../src/replay.rs) requires the

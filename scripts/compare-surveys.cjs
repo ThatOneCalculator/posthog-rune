@@ -22,7 +22,9 @@ async function main() {
         const page = await browser.newPage({ viewport })
         // No requests leave the browser, including those for assets or analytics.
         await page.route('**/*', route => route.abort())
-        await page.setContent('<!doctype html><body style="margin:0;font-family:Arial,Liberation Sans,Helvetica,Inter,sans-serif"></body>')
+        await page.route('https://survey.test/survey-preview.png', route =>
+            route.fulfill({ path: path.join(root, 'docs', 'heatmap.png'), contentType: 'image/png' }))
+        await page.setContent('<!doctype html><base href="https://survey.test/"><body style="margin:0;font-family:Arial,Liberation Sans,Helvetica,Inter,sans-serif"></body>')
         await page.evaluate(async source => {
             const blob = new Blob([source], { type: 'application/javascript' })
             window.sdk = await import(URL.createObjectURL(blob))
@@ -34,6 +36,7 @@ async function main() {
             { name: 'checked', id: 'multiple_choice', select: ['Search engine', 'Other'], controls: ['choice-0', 'choice-2'] },
             { name: 'desktop', id: 'open', width: 1024 },
             { name: 'thanks', id: 'export', index: 1, controls: ['rating-4', 'submit'] },
+            { name: 'rich-thanks', id: 'rich', index: 1, controls: ['rating-4', 'submit'] },
             { name: 'intro', id: 'flow', index: 'intro' },
             { name: 'first', id: 'flow', controls: ['submit'] },
             { name: 'optional', id: 'flow', index: 1, controls: ['submit', 'choice-0', 'submit'] },
@@ -48,12 +51,15 @@ async function main() {
                 document.body.appendChild(parentElement)
                 window.sdk.renderSurveysPreview({
                     survey, parentElement, previewPageIndex: index === 'intro' ? window.sdk.INTRO_SCREEN_PREVIEW_INDEX : index,
-                    forceDisableHtml: true, positionStyles: {},
+                    forceDisableHtml: false, positionStyles: {},
                 })
             }, { survey, index })
             for (const value of select) await page.getByText(value, { exact: true }).click()
             await page.mouse.move(0, 0)
             await page.waitForTimeout(400)
+            if (name === 'rich') {
+                await page.getByAltText('Heatmap of the Rune desktop editor').evaluate(img => img.decode())
+            }
             const bounds = await page.locator('.ph-survey').boundingBox()
             const web = path.join(out, name + '-web.png')
             const native = path.join(out, name + '-rune.png')
@@ -112,7 +118,7 @@ async function main() {
         await page.setContent(html)
         await page.evaluate(() => {
             for (const section of document.querySelectorAll('section')) {
-                if (!['export','emoji','single_choice','thanks'].includes(section.id)) section.remove()
+                if (!['export','emoji','single_choice','rich','thanks'].includes(section.id)) section.remove()
             }
         })
         await page.locator('main').screenshot({ path: path.join(out, 'comparison.png') })

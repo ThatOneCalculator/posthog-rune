@@ -1,20 +1,22 @@
 //! Explicit, app-triggered API surveys. All form input lives on the Rune
-//! thread. Only the fetch, status and cancellation token cross threads.
+//! thread. Workers fetch definitions and load images for the visible page.
 mod definition;
 mod form;
 mod history;
+mod images;
+mod markup;
 mod style;
 mod view;
 
 use self::definition::Survey;
 use self::form::Form;
 use self::history::History;
-use crate::stateful::{Config, PersonProfiles};
+use crate::stateful::{Client, Config, PersonProfiles};
 use crate::{Analytics, PostHog, PostHogState};
 use chrono::Utc;
 use rune::{AppHandle, Cx, El};
 use std::io::Read;
-use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use url::Url;
 use uuid::Uuid;
@@ -48,7 +50,8 @@ pub enum SurveyStatus {
 
 impl<S> PostHog<S> {
     /// Enable explicitly triggered native API surveys. No survey requests
-    /// are made at startup. Mount [`crate::PostHogElExt::with_surveys`] on
+    /// are made at startup. Adds `desktop_os` (e.g. `macos`, `windows` or
+    /// `linux`) to flag evaluation. Mount [`crate::PostHogElExt::with_surveys`] on
     /// the main root and call [`Analytics::show_survey`] after an app action.
     pub fn surveys(mut self, enabled: bool) -> Self {
         self.options.surveys = enabled;
@@ -77,15 +80,32 @@ struct Service {
     timeout: Duration,
     profiles: PersonProfiles,
     preload_flags: bool,
+    flags_changed: Condvar,
     deliver: Box<dyn Fn(Delivery) + Send + Sync>,
+    deliver_image: Box<dyn Fn(images::Loaded) + Send + Sync>,
     state: Mutex<State>,
 }
 
 struct State {
     status: SurveyStatus,
+    flags: Flags,
     ticket: Uuid,
     pending: Option<Box<Delivery>>,
+    images: Option<(form::Key, usize)>,
     history: History,
+}
+
+enum Flags {
+    Waiting,
+    Resetting,
+    Loaded { person: String, failed: bool },
+}
+
+fn target_desktop(client: &Client, reload: bool) {
+    client.set_person_properties_for_flags(
+        [("desktop_os".to_owned(), std::env::consts::OS.into())].into(),
+        reload,
+    );
 }
 
 struct Delivery {
@@ -135,21 +155,29 @@ impl Service {
         Survey::parse(serde_json::from_slice(&bytes).map_err(|_| Failed)?, id)
     }
 
-    // The SDK can still be loading the initial flag cache when the app
-    // requests a survey. Its listener also fires immediately for a cached
-    // or failed load. Do not initiate a second flags request or expose a flag.
+    // Never use an older identity's cache or a bootstrap value while
+    // waiting for the first evaluation that includes the current OS.
     fn prepare(
         &self,
-        client: &crate::stateful::Client,
+        ticket: Uuid,
+        person: &str,
         survey: &Survey,
     ) -> Result<Duration, SurveyStatus> {
         if self.preload_flags && survey.needs_flags() {
-            let (notify, ready) = mpsc::sync_channel(1);
-            let listener = client.on_feature_flags(move |_| {
-                let _ = notify.try_send(());
-            });
-            let _ = ready.recv_timeout(self.timeout);
-            listener.unsubscribe();
+            let (state, _) = self
+                .flags_changed
+                .wait_timeout_while(self.lock(), self.timeout, |state| {
+                    state.ticket == ticket
+                        && !matches!(&state.flags, Flags::Loaded { person: id, .. } if id == person)
+                })
+                .unwrap_or_else(|e| e.into_inner());
+            if state.ticket != ticket {
+                return Err(SurveyStatus::Idle);
+            }
+            if !matches!(&state.flags, Flags::Loaded { person: id, failed: false } if id == person)
+            {
+                return Err(SurveyStatus::Failed);
+            }
         }
         let seconds = survey.appearance["surveyPopupDelaySeconds"]
             .as_f64()
@@ -203,26 +231,29 @@ impl Service {
         let ticket = Uuid::new_v4();
         state.ticket = ticket;
         state.pending = None;
+        state.images = None;
         state.status = if shutdown {
             SurveyStatus::Disabled
         } else {
             SurveyStatus::Idle
         };
         drop(state);
+        self.flags_changed.notify_all();
         (self.deliver)(Delivery::clear(ticket));
     }
+}
+
+fn web_url(url: &Url) -> bool {
+    matches!(url.scheme(), "https" | "http")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
 }
 
 fn endpoint(config: &Config) -> Option<Url> {
     let host = posthog::EndpointManager::determine_server_host(config.host.trim());
     let mut url = Url::parse(&host).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.has_host()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
+    if !web_url(&url) || url.query().is_some() || url.fragment().is_some() {
         return None;
     }
     url.path_segments_mut()
@@ -235,7 +266,8 @@ fn endpoint(config: &Config) -> Option<Url> {
 }
 
 impl Surveys {
-    pub fn new<S: PostHogState>(config: &Config, handle: AppHandle<S>) -> Self {
+    pub fn new<S: PostHogState>(config: &mut Config, handle: AppHandle<S>) -> Self {
+        let image_handle = handle.clone();
         let service = Service {
             endpoint: endpoint(config),
             timeout: if config.request_timeout.is_zero() {
@@ -244,14 +276,22 @@ impl Surveys {
                 config.request_timeout.min(Duration::from_secs(60))
             },
             profiles: config.person_profiles,
-            preload_flags: config.preload_feature_flags,
+            // Install targeting before the first flag evaluation. The SDK
+            // otherwise races us by starting the preload from init_blocking.
+            preload_flags: std::mem::take(&mut config.preload_feature_flags),
+            flags_changed: Condvar::new(),
             deliver: Box::new(move |delivery| {
                 handle.update(move |s, _| s.analytics().receive_survey(delivery));
             }),
+            deliver_image: Box::new(move |loaded| {
+                image_handle.update(move |s, _| s.analytics().receive_survey_image(loaded));
+            }),
             state: Mutex::new(State {
                 status: SurveyStatus::Idle,
+                flags: Flags::Waiting,
                 ticket: Uuid::nil(),
                 pending: None,
+                images: None,
                 history: History::open(config),
             }),
         };
@@ -259,6 +299,40 @@ impl Surveys {
             service: Arc::new(service),
             form: None,
         }
+    }
+
+    pub fn connect(&self, client: &Arc<Client>) {
+        let service = Arc::downgrade(&self.service);
+        let weak = Arc::downgrade(client);
+        client.on_feature_flags(move |update| {
+            let (Some(service), Some(client)) = (service.upgrade(), weak.upgrade()) else {
+                return;
+            };
+            let person = client.get_distinct_id();
+            let mut state = service.lock();
+            if matches!(state.flags, Flags::Resetting) {
+                // Client::reset clears targeting and requests fresh flags.
+                // Only admit surveys after the subsequent targeted load.
+                state.flags = Flags::Waiting;
+                drop(state);
+                target_desktop(&client, true);
+                return;
+            }
+            state.flags = Flags::Loaded {
+                person,
+                failed: update.errors_loading,
+            };
+            drop(state);
+            service.flags_changed.notify_all();
+        });
+        // on_feature_flags can synchronously replay a restored snapshot.
+        self.service.lock().flags = Flags::Waiting;
+        target_desktop(client, self.service.preload_flags);
+    }
+
+    pub fn before_reset(&self) {
+        self.service.cancel(false);
+        self.service.lock().flags = Flags::Resetting;
     }
 }
 
@@ -292,7 +366,6 @@ impl Analytics {
         state.ticket = ticket;
         state.status = SurveyStatus::Loading;
         let weak = Arc::downgrade(service);
-        let client = Arc::downgrade(&self.client);
         let spawned = std::thread::Builder::new()
             .name("posthog-rune-surveys".into())
             .spawn(move || {
@@ -307,8 +380,7 @@ impl Analytics {
                     if service.lock().ticket != ticket {
                         return Err(SurveyStatus::Idle);
                     }
-                    let client = client.upgrade().ok_or(SurveyStatus::Idle)?;
-                    delay = service.prepare(&client, &survey)?;
+                    delay = service.prepare(ticket, &person, &survey)?;
                     Ok(survey)
                 });
                 service.deliver_after(
@@ -383,6 +455,7 @@ impl Analytics {
             return;
         }
         host.form = None;
+        state.images = None;
         if state.status == SurveyStatus::Disabled {
             return;
         }

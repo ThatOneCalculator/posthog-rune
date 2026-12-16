@@ -36,17 +36,25 @@ tls = ["posthog/tls", "reqwest?/rustls"]
 tls-no-provider = ["posthog/tls-no-provider", "reqwest?/rustls-no-provider"]
 session-replay = ["posthog/session-replay"]
 native-crashes = ["dep:posthog-rune-crash", "dep:chrono", "dep:directories-next", "dep:sha2"]
-surveys = ["dep:chrono", "dep:directories-next", "dep:reqwest", "dep:serde", "dep:sha2"]
+surveys = [
+    "dep:chrono", "dep:data-url", "dep:directories-next", "dep:fastrand",
+    "dep:html5ever", "dep:reqwest", "dep:rune-kit", "dep:serde", "dep:sha2",
+    "rune/svg",
+]
 
 [dependencies]
 backtrace = "0.3.77"
 chrono = { version = "0.4", optional = true }
+data-url = { version = "0.3", optional = true }
 directories-next = { version = "2", optional = true }
+fastrand = { version = "2", optional = true }
 findshlibs = "0.10.2"
+html5ever = { version = "0.35", optional = true }
 posthog = { version = "1.21.1", default-features = false, features = ["stateful"] }
 posthog-rune-crash = { path = "crates/posthog-rune-crash", optional = true }
 reqwest = { version = "0.13", optional = true, default-features = false, features = ["blocking"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca", default-features = false }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca", default-features = false, features = ["markdown"], optional = true }
 serde = { version = "1", optional = true, features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.10", optional = true }

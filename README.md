@@ -37,8 +37,9 @@ and counts of pointer and keyboard records alongside event names. It keeps
 screenshots in memory and sends them only to the local server.
 
 To try the [native survey gallery](#native-surveys), run
-`cargo run --locked --features surveys --example survey`. Its nine examples
-use the same local, in-memory server and require no credentials.
+`cargo run --locked --features surveys --example survey`. Its ten examples
+use the same local, in-memory server and require no credentials. Choose
+**Rich text and images** to see the gallery load a heatmap from the server.
 
 ## Add to an existing app
 
@@ -277,8 +278,9 @@ fn main() {
 Call `analytics.show_survey("your-survey-id")` from an action or completion
 handler, for example after a successful export. With a custom `PostHogState`,
 use `.with_surveys(cx, &s.analytics)` on the full-window root. The host uses no
-global app hook. Read [survey setup and behavior](docs/surveys.md) for question
-types, targeting, privacy, a visual comparison and verification instructions.
+global app hook. Enabling surveys includes `desktop_os` in flag evaluations.
+[Survey setup and behavior](docs/surveys.md) covers OS targeting, shuffling,
+HTML descriptions, image requests, privacy and the visual comparison.
 
 ## Click collection
 

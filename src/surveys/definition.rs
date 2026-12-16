@@ -1,6 +1,7 @@
 //! Decode only the selected definition. A new question type in some other
 //! survey must not prevent this app from displaying a supported one.
 use super::SurveyStatus;
+use super::markup::Description;
 use crate::Analytics;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -25,6 +26,10 @@ pub(super) struct Survey {
     #[serde(default)]
     pub conditions: Value,
     pub questions: Vec<Question>,
+    #[serde(skip)]
+    pub intro_description: Description,
+    #[serde(skip)]
+    pub thanks_description: Description,
     linked_flag_key: Option<String>,
     targeting_flag_key: Option<String>,
     internal_targeting_flag_key: Option<String>,
@@ -35,7 +40,15 @@ pub(super) struct Survey {
 pub(super) struct Question {
     pub id: String,
     pub question: String,
-    pub description: Option<String>,
+    #[serde(rename = "description")]
+    raw_description: Option<String>,
+    description_content_type: Option<String>,
+    #[serde(skip)]
+    pub description: Description,
+    #[serde(default)]
+    shuffle_options: bool,
+    #[serde(skip)]
+    pub choice_order: Vec<usize>,
     pub button_text: Option<String>,
     #[serde(default)]
     pub optional: bool,
@@ -107,7 +120,7 @@ impl Survey {
         {
             return Err(Unavailable);
         }
-        let survey: Self = serde_json::from_value(raw).map_err(|_| Unsupported)?;
+        let mut survey: Self = serde_json::from_value(raw).map_err(|_| Unsupported)?;
         let mut ids = HashSet::new();
         if survey.kind != "api"
             || !(1..=100).contains(&survey.questions.len())
@@ -116,12 +129,52 @@ impl Survey {
                     && ids.insert(&q.id)
                     && q.supported(i, survey.questions.len())
             })
-            || survey.appearance["shuffleQuestions"] == true
             || !survey.supported_conditions()
         {
             return Err(Unsupported);
         }
+        let a = &survey.appearance;
+        survey.intro_description = Description::parse(
+            a["introScreenDescription"].as_str(),
+            a["introScreenDescriptionContentType"].as_str(),
+        );
+        survey.thanks_description = Description::parse(
+            a["thankYouMessageDescription"].as_str(),
+            a["thankYouMessageDescriptionContentType"].as_str(),
+        );
+        for q in &mut survey.questions {
+            q.description = Description::parse(
+                q.raw_description.take().as_deref(),
+                q.description_content_type.as_deref(),
+            );
+            if let Kind::SingleChoice { choices, .. } | Kind::MultipleChoice { choices, .. } =
+                &q.kind
+            {
+                q.choice_order = (0..choices.len()).collect();
+                if q.shuffle_options {
+                    let end = q.open_choice().unwrap_or(choices.len());
+                    shuffle(&mut q.choice_order[..end]);
+                }
+            }
+        }
         Ok(survey)
+    }
+
+    // Keep the original indices for response properties, branch targets and
+    // Back. Like posthog-js, only permute a fresh, unbranched, complete form.
+    pub fn question_order(&self) -> Option<Vec<usize>> {
+        if self.appearance["shuffleQuestions"] != true
+            || self.enable_partial_responses
+            || self
+                .questions
+                .iter()
+                .any(|q| q.branching["type"].is_string())
+        {
+            return None;
+        }
+        let mut order = (0..self.questions.len()).collect::<Vec<_>>();
+        shuffle(&mut order);
+        Some(order)
     }
 
     fn supported_conditions(&self) -> bool {
@@ -179,6 +232,13 @@ impl Survey {
         self.appearance["displayIntroScreen"] == true
             && (populated(&self.appearance["introScreenHeader"])
                 || populated(&self.appearance["introScreenDescription"]))
+    }
+}
+
+fn shuffle(order: &mut [usize]) {
+    fastrand::shuffle(order);
+    if order.iter().copied().eq(0..order.len()) {
+        order.reverse();
     }
 }
 
@@ -256,12 +316,7 @@ impl Question {
                         && choices.iter().all(|s| !s.trim().is_empty())
                 }
                 Kind::Open { .. } => true,
-                Kind::Link { link } => url::Url::parse(link).is_ok_and(|u| {
-                    matches!(u.scheme(), "https" | "http")
-                        && u.host().is_some()
-                        && u.username().is_empty()
-                        && u.password().is_none()
-                }),
+                Kind::Link { link } => url::Url::parse(link).is_ok_and(|u| super::web_url(&u)),
             }
     }
 

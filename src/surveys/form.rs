@@ -99,7 +99,9 @@ pub(super) struct Form {
     pub person: String,
     pub survey: Survey,
     pub page: Page,
+    pub images: super::images::Images,
     pub draft: Draft,
+    order: Option<Vec<usize>>,
     visits: Vec<Visit>,
     revision: u64,
     shown: bool,
@@ -108,16 +110,19 @@ pub(super) struct Form {
 
 impl Form {
     pub fn new(ticket: Uuid, person: String, survey: Survey) -> Self {
+        let order = survey.question_order();
         let page = if survey.intro() {
             Page::Intro
         } else {
-            Page::Question(0)
+            Page::Question(order.as_ref().map_or(0, |order| order[0]))
         };
         Self {
             ticket,
             person,
             survey,
             page,
+            images: Default::default(),
+            order,
             draft: Draft::default(),
             visits: Vec::new(),
             revision: 0,
@@ -129,6 +134,14 @@ impl Form {
     // Prevent a second click, timer or late IME callback acting on another page.
     pub fn key(&self) -> Key {
         Key(self.ticket, self.revision)
+    }
+
+    pub fn description(&self) -> &super::markup::Description {
+        match self.page {
+            Page::Intro => &self.survey.intro_description,
+            Page::Question(i) => &self.survey.questions[i].description,
+            Page::Thanks => &self.survey.thanks_description,
+        }
     }
 
     pub fn can_back(&self) -> bool {
@@ -226,7 +239,9 @@ impl Form {
         }
         let Page::Question(index) = self.page else {
             if matches!(action, Submit) {
-                self.advance(Page::Question(0));
+                self.advance(Page::Question(
+                    self.order.as_ref().map_or(0, |order| order[0]),
+                ));
             }
             return true;
         };
@@ -289,7 +304,10 @@ impl Form {
             }
             value
         };
-        let next = q.next(index, &answer, self.survey.questions.len());
+        let next = match &self.order {
+            Some(order) => order.get(self.visits.len() + 1).copied(),
+            None => q.next(index, &answer, self.survey.questions.len()),
+        };
         self.visits.push(Visit {
             index,
             answer,
@@ -351,6 +369,7 @@ impl Analytics {
         {
             return;
         }
+        let was_shown = form.shown;
         let visible = form.respond(action, &self.client, &host.service, tx);
         // Capture hooks can cancel the survey. They must run outside our lock.
         let mut state = host.service.lock();
@@ -360,8 +379,14 @@ impl Analytics {
         if !visible {
             host.form = None;
             state.pending = None;
+            state.images = None;
             state.status = SurveyStatus::Idle;
-        } else if form.page == Page::Thanks {
+            return;
+        }
+        if form.shown && (!was_shown || form.key() != key) {
+            host.service.load_images(form, &mut state);
+        }
+        if form.page == Page::Thanks {
             let auto_close = state.status != SurveyStatus::ThankYou
                 && form.survey.appearance["autoDisappear"] == true;
             state.status = SurveyStatus::ThankYou;

@@ -80,12 +80,15 @@ fn received(rt: &Runtime<Analytics>, project: &Project) -> Vec<Value> {
     project.events()
 }
 
-fn rect(rt: &Runtime<Analytics>, key: &str) -> [f32; 4] {
+fn element(rt: &Runtime<Analytics>, key: &str) -> rune::ElementInfo {
     rt.elements()
-        .iter()
+        .into_iter()
         .find(|el| el.key.as_deref() == Some(key))
         .expect("missing control")
-        .rect
+}
+
+fn rect(rt: &Runtime<Analytics>, key: &str) -> [f32; 4] {
+    element(rt, key).rect
 }
 
 #[test]
@@ -140,6 +143,7 @@ fn rating_renders_once_and_sends_a_native_posthog_response() {
 fn optional_questions_and_changed_branches_only_send_the_current_path() {
     let mut survey = survey();
     survey["appearance"]["allowGoBack"] = true.into();
+    survey["appearance"]["shuffleQuestions"] = true.into();
     survey["enable_partial_responses"] = true.into();
     survey["questions"] = json!([
         {"id":"choice","type":"single_choice","question":"Where?","choices":["Web","Desktop"],
@@ -505,6 +509,8 @@ fn targeted_survey_waits_for_preloaded_flags_without_a_second_request() {
             .configure(|c| {
                 c.persistence = Persistence::Memory;
                 c.preload_feature_flags = true;
+                c.bootstrap_feature_flags =
+                    Some([("eligible".into(), FlagValue::Boolean(true))].into());
                 c.request_timeout = Duration::from_secs(4);
                 c.before_send(|_| None);
             }),
@@ -513,7 +519,7 @@ fn targeted_survey_waits_for_preloaded_flags_without_a_second_request() {
     let mut flags = None;
     let mut fetched = false;
     while !fetched || flags.is_none() {
-        let req = server
+        let mut req = server
             .recv_timeout(Duration::from_secs(3))
             .unwrap()
             .unwrap();
@@ -527,6 +533,11 @@ fn targeted_survey_waits_for_preloaded_flags_without_a_second_request() {
             }
             "/flags/" => {
                 assert!(flags.is_none());
+                let data: Value = serde_json::from_reader(req.as_reader()).unwrap();
+                assert_eq!(
+                    data["person_properties"]["desktop_os"],
+                    std::env::consts::OS
+                );
                 flags = Some(req);
             }
             "/array/phc_test/config" => req
@@ -555,6 +566,29 @@ fn targeted_survey_waits_for_preloaded_flags_without_a_second_request() {
     });
     assert_eq!(rt.state.survey_status(), SurveyStatus::Visible);
     assert!(server.try_recv().unwrap().is_none());
+
+    // The Rust SDK clears all targeting and makes one automatic request on
+    // reset. Its result must not admit a survey on the new identity.
+    rt.state.reset();
+    rt.frame(0.);
+    assert_eq!(rt.state.survey_status(), SurveyStatus::Idle);
+    for targeted in [false, true] {
+        let mut req = server
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .unwrap();
+        assert!(req.url().starts_with("/flags/"));
+        let data: Value = serde_json::from_reader(req.as_reader()).unwrap();
+        assert_eq!(data["distinct_id"], rt.state.get_distinct_id());
+        assert_eq!(
+            data["person_properties"]["desktop_os"].as_str(),
+            targeted.then_some(std::env::consts::OS)
+        );
+        req.respond(Response::from_string(
+            r#"{"featureFlags":{"eligible":true}}"#,
+        ))
+        .unwrap();
+    }
 }
 
 #[test]
@@ -811,4 +845,238 @@ fn themed_link_waits_for_a_press_and_reports_the_action() {
         events[1]["properties"]["$survey_response_docs"],
         "link clicked"
     );
+}
+
+#[test]
+fn shuffle_preserves_answer_ids_back_and_other_position() {
+    let mut def = survey();
+    def["appearance"] = json!({"displayIntroScreen":true,"introScreenHeader":"Start",
+        "shuffleQuestions":true,"allowGoBack":true});
+    def["questions"] = json!([
+        {"id":"first","question":"Rating?","type":"rating","scale":5,"display":"number"},
+        {"id":"second","question":"Pick one","type":"single_choice","choices":["A","B","Other"],
+         "shuffleOptions":true,"hasOpenChoice":true}
+    ]);
+    let project = project(def);
+    let mut rt = runtime(project.options().surveys(true));
+    request(&mut rt, SurveyStatus::Visible);
+    rt.click("ph-survey-submit");
+    // Two entries must reverse, even when a shuffle initially kept the same order.
+    let order = |rt: &Runtime<Analytics>| {
+        let mut indices = [0, 1, 2];
+        indices.sort_by_key(|i| rect(rt, &format!("ph-survey-choice-{i}"))[1] as i32);
+        indices
+    };
+    assert_eq!(order(&rt), [1, 0, 2]);
+    rt.click("ph-survey-choice-1");
+    rt.click("ph-survey-submit");
+    rt.click("ph-survey-back");
+    assert_eq!(order(&rt), [1, 0, 2]);
+    rt.click("ph-survey-submit");
+    rt.click("ph-survey-rating-4");
+    rt.click("ph-survey-submit");
+    let events = received(&rt, &project);
+    assert_eq!(events.len(), 2);
+    let sent = &events[1]["properties"];
+    assert_eq!(sent["$survey_response_first"], 4);
+    assert_eq!(sent["$survey_response_second"], "B");
+    assert_eq!(sent["$survey_questions"][0]["id"], "first");
+    assert_eq!(sent["$survey_questions"][1]["id"], "second");
+}
+
+#[test]
+fn html_descriptions_use_their_own_content_type_and_links_require_activation() {
+    let mut def = survey();
+    let url = "https://example.com/help?a=1&b=2";
+    def["appearance"] = json!({
+        "displayIntroScreen":true,"introScreenHeader":"Welcome",
+        "introScreenDescription":"<u>literal</u> &amp; <img src='/survey-preview.png'>",
+        "introScreenDescriptionContentType":"text",
+        "displayThankYouMessage":true,"thankYouMessageHeader":"All done",
+        "thankYouMessageDescription":"<a href='https://example.com/help?a=1&amp;b=2'><u>Read the documentation</u></a>",
+        "thankYouMessageDescriptionContentType":"html"
+    });
+    def["questions"][0]["description"] = "<b>Thank</b> you &amp; <u>hello</u>!<script>no</script><br><a href='javascript:invalid()'>Plain</a>".into();
+    let project = project(def);
+    let mut rt = runtime(project.options().surveys(true));
+    request(&mut rt, SurveyStatus::Visible);
+    let key = "ph-survey-description-0";
+    let description = |rt: &Runtime<Analytics>| element(rt, key).text.unwrap();
+    assert_eq!(
+        description(&rt),
+        "<u>literal</u> &amp; <img src='/survey-preview.png'>"
+    );
+    assert!(!rt.state.survey_images_loading());
+    rt.click("ph-survey-submit");
+    assert_eq!(description(&rt), "Thank you & hello!\nPlain");
+    assert!(!element(&rt, key).focusable);
+    rt.click("ph-survey-rating-3");
+    rt.click("ph-survey-submit");
+    assert_eq!(description(&rt), "Read the documentation");
+    assert!(rt.take_url_requests().is_empty());
+    rt.click(key);
+    assert_eq!(rt.take_url_requests(), [url]);
+    assert_eq!(rt.state.survey_status(), SurveyStatus::ThankYou);
+}
+
+#[test]
+fn images_load_once_on_the_visible_page_scale_and_fall_back_on_errors() {
+    use std::time::Duration;
+    use tiny_http::{Response, Server};
+    let cdn = Server::http(("127.0.0.1", 0)).unwrap();
+    let origin = format!("http://{}", cdn.server_addr());
+    let mut def = survey();
+    def["appearance"] = json!({"displayIntroScreen":true,"introScreenHeader":"Welcome",
+        "allowGoBack":true,"shuffleQuestions":true,"displayThankYouMessage":true,
+        "thankYouMessageDescription":format!("<img src='{origin}/missing' alt='Could not load'>")});
+    def["questions"][0]["description"] = format!(
+        "<a href='https://example.com/full'><img src='{origin}/chart' width='120' alt='Chart'></a>\
+         <img src='{origin}/chart' height='37' alt='Copy'>"
+    )
+    .into();
+    def["questions"][0]["branching"] = json!({"type":"specific_question","index":2});
+    def["questions"].as_array_mut().unwrap().extend([
+        json!({"type":"open","question":"Skipped","id":"skipped",
+            "description":format!("<img src='{origin}/never'>")}),
+        json!({"type":"rating","id":"more","question":"Continue?","scale":5,"display":"number"}),
+    ]);
+    let project = project(def);
+    let mut rt = runtime(project.options().surveys(true));
+    request(&mut rt, SurveyStatus::Visible);
+    assert!(!rt.state.survey_images_loading());
+    assert!(cdn.try_recv().unwrap().is_none());
+    rt.click("ph-survey-submit");
+    let next = || cdn.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+    let req = next();
+    assert_eq!(req.url(), "/chart");
+    assert!(
+        !req.headers()
+            .iter()
+            .any(|h| h.field.equiv("Authorization") || h.field.equiv("Referer"))
+    );
+    assert!(rt.state.survey_images_loading());
+    // A delayed download never blocks form input.
+    rt.click("ph-survey-rating-4");
+    req.respond(Response::from_data(
+        include_bytes!("../docs/heatmap.png").as_slice(),
+    ))
+    .unwrap();
+    let settle = |rt: &mut Runtime<Analytics>| {
+        wait_until(|| {
+            rt.frame(0.);
+            !rt.state.survey_images_loading()
+        });
+        rt.frame(0.);
+    };
+    settle(&mut rt);
+    let key = "ph-survey-description-0";
+    let image = element(&rt, key);
+    assert_eq!(image.role, "link");
+    assert_eq!(image.label.as_deref(), Some("Chart"));
+    assert_eq!(image.rect[2], 120.);
+    assert!((image.rect[3] - 120. * 925. / 1400.).abs() < 1.);
+    assert_eq!(rect(&rt, "ph-survey-description-1")[2..], [56., 37.]);
+    assert!(rt.take_url_requests().is_empty());
+    rt.click(key);
+    assert_eq!(rt.take_url_requests(), ["https://example.com/full"]);
+    rt.click("ph-survey-submit");
+    rt.click("ph-survey-back");
+    assert!(rt.find(key).is_some());
+    assert!(!rt.state.survey_images_loading());
+    rt.click("ph-survey-submit");
+    rt.click("ph-survey-rating-2");
+    rt.click("ph-survey-submit");
+    let req = next();
+    assert_eq!(req.url(), "/missing");
+    req.respond(Response::empty(404)).unwrap();
+    settle(&mut rt);
+    assert_eq!(element(&rt, key).text.as_deref(), Some("Could not load"));
+    assert!(cdn.try_recv().unwrap().is_none());
+    let events = received(&rt, &project);
+    assert_eq!(events[1]["properties"]["$survey_response_ease"], 4);
+    assert!(!events.iter().any(|e| e.to_string().contains(&origin)));
+}
+
+#[test]
+fn cancelled_image_download_cannot_update_a_replacement_or_request_another_image() {
+    use std::time::Duration;
+    use tiny_http::{Response, Server};
+    let cdn = Server::http(("127.0.0.1", 0)).unwrap();
+    let origin = format!("http://{}", cdn.server_addr());
+    let mut first = survey();
+    first["questions"][0]["description"] =
+        format!("<img src='{origin}/pending' alt='Old image'><img src='{origin}/later'>").into();
+    let mut second = survey();
+    second["id"] = "another".into();
+    second["questions"][0]["description"] = "Replacement".into();
+    let project = Project::with_surveys(move || json!({"surveys":[first,second]}));
+    let mut rt = runtime(project.options().surveys(true));
+    request(&mut rt, SurveyStatus::Visible);
+    let req = cdn.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+    assert_eq!(req.url(), "/pending");
+    assert!(rt.state.survey_images_loading());
+    rt.state.cancel_survey();
+    assert!(!rt.state.survey_images_loading());
+    assert!(rt.state.show_survey("another"));
+    wait_until(|| {
+        rt.frame(0.);
+        rt.state.survey_status() == SurveyStatus::Visible
+    });
+    req.respond(Response::empty(404)).unwrap();
+    assert!(
+        cdn.recv_timeout(Duration::from_millis(150))
+            .unwrap()
+            .is_none()
+    );
+    rt.frame(0.);
+    assert_eq!(
+        element(&rt, "ph-survey-description-0").text.as_deref(),
+        Some("Replacement")
+    );
+}
+
+#[test]
+fn inline_images_and_structured_text_render_without_turning_literal_markdown_into_links() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut def = survey();
+    let svg = STANDARD.encode(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="teal"/></svg>"#);
+    def["questions"][0]["description"] = format!(
+        "<img src='data:image/svg+xml;base64,{svg}' style='width: 50%' alt='Embedded'>\
+        <img src='file:///nonexistent.jpg' alt='Local fallback'>\
+        <img src='data:image/svg+xml,%3Csvg%20xmlns=%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width=%2240%22%20height=%2220%22%3E%3Crect%20width=%2240%22%20height=%2220%22%2F%3E%3C%2Fsvg%3E' alt='Encoded'>\
+        <h3>Details</h3><ul><li>[literal](https://example.com)</li></ul>\
+        <blockquote><em>Nested style</em></blockquote>\
+        <pre>one\n~~~\n  [literal](https://example.com)</pre>"
+    )
+    .into();
+    let project = project(def);
+    let mut rt = runtime(project.options().surveys(true));
+    request(&mut rt, SurveyStatus::Visible);
+    wait_until(|| {
+        rt.frame(0.);
+        !rt.state.survey_images_loading()
+    });
+    rt.frame(0.);
+    let picture = element(&rt, "ph-survey-description-0");
+    assert_eq!(picture.role, "img");
+    assert_eq!(picture.label.as_deref(), Some("Embedded"));
+    assert_eq!(picture.rect[2], 125.);
+    assert!((picture.rect[3] - 62.5).abs() <= 0.5);
+    assert_eq!(
+        element(&rt, "ph-survey-description-1").text.as_deref(),
+        Some("Local fallback")
+    );
+    let encoded = element(&rt, "ph-survey-description-2");
+    assert_eq!(encoded.role, "img");
+    assert_eq!(encoded.rect[2..], [40., 20.]);
+    assert_eq!(
+        element(&rt, "ph-survey-description-3").text.as_deref(),
+        Some("Details")
+    );
+    assert!(rt.elements().iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|s| s.contains("[literal](https://example.com)"))
+    }));
+    assert!(rt.take_url_requests().is_empty());
 }

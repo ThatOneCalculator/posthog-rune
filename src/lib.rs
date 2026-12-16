@@ -311,9 +311,11 @@ impl Analytics {
         self.clear_presses();
         #[cfg(feature = "native-crashes")]
         self.stop_native(true);
-        self.client.reset();
         #[cfg(feature = "surveys")]
-        self.cancel_survey();
+        if let Some(host) = &self.surveys {
+            host.before_reset();
+        }
+        self.client.reset();
         self.reset_screens();
         self.errors.set_active(!self.client.is_opt_out());
         #[cfg(feature = "native-crashes")]

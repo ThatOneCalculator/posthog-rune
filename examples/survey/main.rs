@@ -89,7 +89,7 @@ fn main() {
                 .configure(|c| c.flush_at = 1),
         )
         .settle_ready(std::time::Duration::from_secs(3), |s| {
-            s.survey_status() != posthog_rune::SurveyStatus::Loading
+            s.survey_status() != posthog_rune::SurveyStatus::Loading && !s.survey_images_loading()
         })
         .run();
 }
