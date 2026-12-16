@@ -1,19 +1,26 @@
-//! Opt-in replay of an isolated, explicitly public Rune subtree.
+//! Opt-in replay of a drawn Rune window or an isolated public subtree.
 
-use crate::PostHog;
+mod input;
+mod window;
+
+pub use window::WindowReplay;
+
 use crate::stateful::{Client, FrameLayout, FrameUnavailable, PixelFormat, SessionReplay};
+use crate::{Analytics, PostHog, PostHogState};
+pub(crate) use input::{Registration, WindowState};
 use rune::{App, Tx};
 use std::time::{Duration, Instant};
 
 // Cap one BGRA buffer at 64 MiB before asking the SDK to allocate it.
 const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 
-/// One fixed-size public subtree. Everything outside this subtree is excluded
-/// by Rune before readback. A missing key or unexpected size drops the frame.
-///
-/// Only target a unique, stable key with a known layout. This includes **all**
-/// descendants, even if the subtree is clipped or covered in the live window.
-/// Keep inputs, sensitive text, dynamic content and secrets outside the subtree.
+// The pinned Rune revision exposes this inherited metadata on ElementInfo,
+// including unkeyed, clipped, inert and exiting elements. Hit testing alone
+// cannot reliably enumerate those elements.
+pub(crate) const NAMESPACE: &str = "posthog-rune/replay";
+
+/// Optional, isolated recording of a fixed-size public subtree.
+/// See [`Replay::window`] for automatic masking of a whole window.
 #[derive(Clone)]
 #[must_use]
 pub struct Replay {
@@ -22,19 +29,55 @@ pub struct Replay {
     masks: Vec<[u32; 4]>,
 }
 
+/// The two recording modes accepted by [`PostHog::session_replay`].
+#[derive(Clone)]
+pub enum ReplaySource {
+    /// An isolated, explicitly public subtree with fixed masks.
+    Subtree(Replay),
+    /// The currently drawn window with automatic masks.
+    Window(WindowReplay),
+}
+
+impl From<Replay> for ReplaySource {
+    fn from(value: Replay) -> Self {
+        Self::Subtree(value)
+    }
+}
+
+impl From<WindowReplay> for ReplaySource {
+    fn from(value: WindowReplay) -> Self {
+        Self::Window(value)
+    }
+}
+
+impl ReplaySource {
+    pub(crate) fn install<S: PostHogState>(self, app: App<S>, analytics: &Analytics) -> App<S> {
+        let recorder = analytics.session_replay();
+        recorder.start();
+        match self {
+            Self::Subtree(replay) => replay.install(app, recorder),
+            Self::Window(replay) => replay.install(app, analytics),
+        }
+    }
+}
+
 impl PostHog {
     /// Request SDK replay and sample drawn frames via Rune's `on_frame_drawn`.
     /// Requires the `session-replay` feature, local consent and a project
     /// configuration permitting recording. If initially opted out, explicitly
     /// call `analytics.session_replay().start()` after opt-in.
-    pub fn session_replay(mut self, replay: Replay) -> Self {
-        self.replay = Some(replay);
+    pub fn session_replay(mut self, replay: impl Into<ReplaySource>) -> Self {
+        self.replay = Some(replay.into());
         self
     }
 }
 
 impl Replay {
-    /// Select a dedicated public element by key and size in logical points.
+    /// Select a dedicated public element by unique key and size in points.
+    /// Rune renders **all** descendants, even underneath overlays and outside
+    /// ancestor clips. This mode has only fixed [`Self::mask`] rectangles.
+    /// Keep sensitive content outside it. Use [`Self::window`] for automatic
+    /// masking, element overrides and interaction metadata.
     pub fn new(key: &'static str, size: (u32, u32)) -> Self {
         Self {
             key,
@@ -44,15 +87,13 @@ impl Replay {
     }
 
     /// Black out a fixed `[x, y, width, height]` in points relative to the
-    /// subtree's top left. Invalid or out-of-bounds masks reject the frame.
+    /// recording's top left. Invalid or out-of-bounds masks reject the frame.
     pub fn mask(mut self, rect: [u32; 4]) -> Self {
         self.masks.push(rect);
         self
     }
 
-    pub(crate) fn install<S: 'static>(self, app: App<S>, client: &Client) -> App<S> {
-        let recorder = client.session_replay();
-        recorder.start();
+    fn install<S: 'static>(self, app: App<S>, recorder: SessionReplay) -> App<S> {
         let handle = app.handle();
         let mut last: Option<Instant> = None;
         app.on_frame_drawn(move |runtime| {
@@ -72,8 +113,9 @@ impl Replay {
         })
     }
 
-    /// Manually request a single frame, for apps with an existing frame hook.
-    /// Start the SDK recorder first. Success only means readback was requested.
+    /// Manually request one isolated subtree. For window replay, call
+    /// [`WindowReplay::capture_drawn`] instead. Start the SDK recorder first.
+    /// Success only means readback was requested.
     pub fn capture(&self, client: &Client, tx: &mut Tx) -> Result<(), FrameUnavailable> {
         self.reserve(client.session_replay(), tx.scale())?(tx);
         Ok(())
@@ -86,36 +128,12 @@ impl Replay {
         recorder: SessionReplay,
         scale: f32,
     ) -> Result<impl FnOnce(&mut Tx) + Send + 'static, FrameUnavailable> {
-        let width = (self.size.0 as f32 * scale).round() as u32;
-        let height = (self.size.1 as f32 * scale).round() as u32;
-        if self.key.trim().is_empty()
-            || width == 0
-            || height == 0
-            || u64::from(width) * u64::from(height) > MAX_PIXELS
-        {
+        let (key, size) = (self.key, self.size);
+        if key.trim().is_empty() {
             return Err(FrameUnavailable::InvalidLayout);
         }
-        let mut masks = Vec::with_capacity(self.masks.len());
-        for &[x, y, w, h] in &self.masks {
-            if w == 0
-                || h == 0
-                || w > self.size.0.saturating_sub(x)
-                || h > self.size.1.saturating_sub(y)
-            {
-                return Err(FrameUnavailable::InvalidLayout);
-            }
-            // Round out, plus a device pixel for fractional subtree origins.
-            let left = |v| ((v as f32 * scale).floor() as u32).saturating_sub(1);
-            let right = |v| ((v as f32 * scale).ceil() as u32).saturating_add(1);
-            masks.push([
-                left(x),
-                left(y),
-                right(x + w).min(width),
-                right(y + h).min(height),
-            ]);
-        }
-        let key = self.key;
-        let layout = FrameLayout::new(width, height, width as usize * 4, PixelFormat::Bgra8888);
+        let (layout, masks) = layout(&self.masks, (size.0 as f32, size.1 as f32), scale)?;
+        let (width, height) = (layout.width, layout.height);
         let mut frame = recorder.begin_frame(layout)?;
         Ok(move |tx: &mut Tx| {
             if !tx.window_visible() || !recorder.is_active() || tx.scale() != scale {
@@ -140,6 +158,44 @@ impl Replay {
     }
 }
 
+fn layout(
+    fixed: &[[u32; 4]],
+    (w, h): (f32, f32),
+    scale: f32,
+) -> Result<(FrameLayout, Vec<[u32; 4]>), FrameUnavailable> {
+    let width = (w * scale).round() as u32;
+    let height = (h * scale).round() as u32;
+    if !scale.is_finite()
+        || scale <= 0.
+        || width == 0
+        || height == 0
+        || u64::from(width) * u64::from(height) > MAX_PIXELS
+    {
+        return Err(FrameUnavailable::InvalidLayout);
+    }
+    let mut masks = Vec::with_capacity(fixed.len());
+    for &[x, y, mw, mh] in fixed {
+        if mw == 0
+            || mh == 0
+            || x.checked_add(mw).is_none_or(|v| v as f64 > f64::from(w))
+            || y.checked_add(mh).is_none_or(|v| v as f64 > f64::from(h))
+        {
+            return Err(FrameUnavailable::InvalidLayout);
+        }
+        // Round out, plus a device pixel for fractional origins.
+        let left = |v| ((v as f32 * scale).floor() as u32).saturating_sub(1);
+        let right = |v| ((v as f32 * scale).ceil() as u32).saturating_add(1);
+        masks.push([
+            left(x),
+            left(y),
+            right(x + mw).min(width),
+            right(y + mh).min(height),
+        ]);
+    }
+    let layout = FrameLayout::new(width, height, width as usize * 4, PixelFormat::Bgra8888);
+    Ok((layout, masks))
+}
+
 fn prepare_pixels(rgba: &[u8], bgra: &mut [u8], width: u32, masks: &[[u32; 4]]) {
     // JPEG ignores alpha. Composite over black so transparent RGB stays hidden.
     let (pixels, _) = bgra.as_chunks_mut::<4>();
@@ -147,6 +203,11 @@ fn prepare_pixels(rgba: &[u8], bgra: &mut [u8], width: u32, masks: &[[u32; 4]]) 
         let channel = |i: usize| ((u16::from(src[i]) * u16::from(src[3]) + 127) / 255) as u8;
         *dst = [channel(2), channel(1), channel(0), 255];
     }
+    black_out(bgra, width, masks);
+}
+
+fn black_out(bgra: &mut [u8], width: u32, masks: &[[u32; 4]]) {
+    let (pixels, _) = bgra.as_chunks_mut::<4>();
     for &[x0, y0, x1, y1] in masks {
         for y in y0..y1 {
             let start = (y * width + x0) as usize;

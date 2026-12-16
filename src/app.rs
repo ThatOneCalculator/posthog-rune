@@ -55,6 +55,8 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             client,
             observer: Observer::new(options.presses),
             attribution,
+            #[cfg(feature = "session-replay")]
+            replay_state: options.replay_state.install(options.replay.as_ref()),
         };
         let installed = analytics.clone();
         self.handle().update(move |s, _| *s.analytics() = installed);
@@ -64,6 +66,12 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
                 .on_focus(|s, focused, _| s.analytics().focus_changed(focused))
                 .on_visibility(|s, visible, _| s.analytics().visibility_changed(visible))
                 .on_quit(|s, _| s.analytics().quitting());
+        }
+        #[cfg(feature = "session-replay")]
+        if !options.lifecycle && analytics.replay_state.is_some() {
+            self = self.on_visibility(|s, visible, _| {
+                s.analytics().replay_visibility_changed(visible);
+            });
         }
         if options.panics {
             self = self.on_panic(|s, report, _| s.analytics().report_panic(report));
@@ -134,6 +142,8 @@ impl Analytics {
 
     /// Record a visibility transition and update automatic session handling.
     pub fn visibility_changed(&self, visible: bool) {
+        #[cfg(feature = "session-replay")]
+        self.replay_visibility_changed(visible);
         if !visible {
             self.clear_presses();
         }

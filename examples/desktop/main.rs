@@ -28,6 +28,19 @@ impl PostHogState for State {
 fn main() {
     rune::url_schemes(["notes"]);
     let project = local::LocalProject::start(|event| {
+        #[cfg(feature = "session-replay")]
+        if let Some(records) = event["properties"]["$snapshot_data"].as_array() {
+            let size = &records[0]["data"];
+            let pointer = records.iter().filter(|r| r["type"] == 3).count();
+            let keys = records
+                .iter()
+                .filter(|r| r["data"]["tag"] == "rune:keyboard")
+                .count();
+            println!(
+                "Replay {}×{} with {pointer} pointer and {keys} keyboard records",
+                size["width"], size["height"]
+            );
+        }
         println!("Received {}", event["event"]);
     });
     let options = project
@@ -45,7 +58,14 @@ fn main() {
         });
     #[cfg(feature = "session-replay")]
     let options = options
-        .session_replay(posthog_rune::Replay::new("summary", (360, 126)).mask([248, 0, 112, 126]));
+        .configure(|config| {
+            config.session_replay.throttle_delay = std::time::Duration::from_millis(300);
+        })
+        .session_replay(
+            posthog_rune::Replay::window()
+                .capture_pointer(true)
+                .capture_keyboard(true),
+        );
 
     let spec = AppSpec::new("PostHog + Rune", (440., 420.), State::default, view);
     App::new(spec).posthog(options).run();
@@ -86,6 +106,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .justify_between()
         .child(label("PostHog + Rune", 20., ink))
         .child(label("LOCAL DEMO", 11., muted));
+    #[cfg(feature = "session-replay")]
+    let heading = heading.replay_unmask();
+    let count = label(&format!("{:02}", s.saves), 40., color("#feae42"));
+    #[cfg(feature = "session-replay")]
+    let count = count.replay_mask();
     let summary = row()
         .key("summary")
         .size(360., 126.)
@@ -100,7 +125,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .child(label("Draft saves", 20., Color::WHITE))
                 .child(label("This session", 13., color("#c4c9d4"))),
         )
-        .child(label(&format!("{:02}", s.saves), 40., color("#feae42")));
+        .child(count);
     let controls = row()
         .gap(12.)
         .child(

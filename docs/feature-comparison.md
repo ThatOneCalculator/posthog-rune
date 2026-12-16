@@ -87,9 +87,9 @@ will never record an experiment exposure. [See reactive flags](../README.md#reac
 
 | Feature | posthog-rune | [JavaScript web](https://posthog.com/docs/libraries/js) | [iOS](https://posthog.com/docs/libraries/ios) |
 | --- | --- | --- | --- |
-| Session replay | Rune · Experimental screenshots of one fixed-size, keyed subtree | [DOM recording](https://posthog.com/docs/session-replay/installation/web) | [Native screenshots](https://posthog.com/docs/session-replay/installation/ios) |
-| Replay privacy | Rune · Exclude everything outside the subtree, explicitly mask rectangles inside | [Input masking and selector-based controls](https://posthog.com/docs/session-replay/privacy) | Masks text, inputs and images by default |
-| Replay interaction and diagnostic data | Rune · Frames only | Pointer activity, optional console and network data | Touches, network telemetry and optional logs |
+| Session replay | Rune · Experimental [whole-window replay](../README.md#session-replay) or isolated public subtree | [DOM recording](https://posthog.com/docs/session-replay/installation/web) | [Native screenshots](https://posthog.com/docs/session-replay/installation/ios) |
+| Replay privacy | Rune · Window masks text, inputs and raster images by default, with element overrides. Both modes support fixed masks | [Input masking and selector-based controls](https://posthog.com/docs/session-replay/privacy) | Masks text, inputs and images by default |
+| Replay interaction and diagnostic data | Rune · Optional movement, button transitions, clicks, keyboard metadata and [opt-in committed values for public fields](../README.md#interaction-metadata) | Pointer activity, optional console and network data | Touches, network telemetry and optional logs |
 | Recording controls | SDK · Start, stop and active state | Start and stop | Start and stop |
 | Error tracking | Rune · Opt-in handled exceptions for recovered panics, without payload or stack | [Manual exceptions and automatic browser errors](https://posthog.com/docs/libraries/js/usage) | Manual exceptions and crash autocapture |
 | Structured log ingestion | — | Logger and `captureLog` | Logger and `captureLog` |
@@ -102,7 +102,10 @@ will never record an experiment exposure. [See reactive flags](../README.md#reac
 
 **Replay in Rune.** The [recorder](../src/replay.rs) requires the
 `session-replay` Cargo feature, an explicit target, consent and project
-permission. Use a dedicated public subtree. Its isolated render can reveal
-descendants usually covered by an overlay. There is no automatic detection
-of sensitive inputs. The [Rust recorder](https://github.com/PostHog/posthog-rs#screenshot-replay)
+permission. It reads the drawn Rune window, including GPU layers, and
+applies masks before JPEG encoding. The [synthetic example](../examples/replay_check.rs)
+exercises the window recorder without capturing a real desktop. Isolated
+subtree mode uses manual masks only and can reveal descendants usually
+covered by an overlay.
+The [Rust recorder](https://github.com/PostHog/posthog-rs#screenshot-replay)
 keeps frames in memory, separate from the durable analytics event queue.

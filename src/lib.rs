@@ -42,7 +42,7 @@ pub use app::{PostHogAppExt, PostHogState};
 pub use element::{PostHogElExt, Tracked};
 pub use posthog::{FlagValue, PostHogError, stateful};
 #[cfg(feature = "session-replay")]
-pub use replay::Replay;
+pub use replay::{Replay, ReplaySource, WindowReplay};
 
 use interactions::{Observer, PressOptions};
 use stateful::{Client, Config, FeatureFlagResult};
@@ -66,7 +66,9 @@ pub struct PostHog {
     reactive_flags: bool,
     initial_screen: Option<&'static str>,
     #[cfg(feature = "session-replay")]
-    replay: Option<Replay>,
+    replay: Option<ReplaySource>,
+    #[cfg(feature = "session-replay")]
+    replay_state: replay::Registration,
 }
 
 impl PostHog {
@@ -78,6 +80,8 @@ impl PostHog {
         config.shutdown_timeout = Duration::from_secs(2);
         Self {
             attribution: attribution::Attribution::prepare(&mut config),
+            #[cfg(feature = "session-replay")]
+            replay_state: replay::Registration::prepare(&mut config),
             config,
             lifecycle: false,
             panics: false,
@@ -209,6 +213,8 @@ pub struct Analytics {
     client: Arc<Client>,
     observer: Option<Arc<Observer>>,
     attribution: Option<Arc<attribution::Attribution>>,
+    #[cfg(feature = "session-replay")]
+    replay_state: Option<Arc<replay::WindowState>>,
 }
 
 impl Default for Analytics {
@@ -226,6 +232,8 @@ impl Analytics {
             client,
             observer: None,
             attribution: None,
+            #[cfg(feature = "session-replay")]
+            replay_state: None,
         }
     }
 
@@ -262,6 +270,10 @@ impl Analytics {
     }
 
     fn clear_presses(&self) {
+        #[cfg(feature = "session-replay")]
+        if let Some(inputs) = &self.replay_state {
+            inputs.clear();
+        }
         if let Some(observer) = &self.observer {
             observer.clear();
         }

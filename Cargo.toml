@@ -6,6 +6,10 @@ description = "PostHog analytics and feature flags for native Rune applications"
 repository = "https://github.com/OvertakeWin/posthog-rune"
 publish = false
 
+[[example]]
+name = "replay_check"
+required-features = ["session-replay"]
+
 [features]
 default = ["tls"]
 tls = ["posthog/tls"]

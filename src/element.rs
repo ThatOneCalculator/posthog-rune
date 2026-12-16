@@ -37,6 +37,45 @@ pub trait PostHogElExt {
 
     /// Exclude this subtree from heatmap point collection.
     fn ignore_heatmaps(self) -> Self;
+
+    /// Black out this element and its descendants in [`crate::Replay::window`].
+    /// Uses Rune's motion trace namespace. Apply after any `trace_namespace`.
+    /// Independent of analytics labels, text, and press collectors.
+    #[cfg(feature = "session-replay")]
+    fn replay_mask(self) -> Self;
+
+    /// Mark a public subtree for window replay. Secure fields and explicit
+    /// masks take precedence. Uses the element's motion trace namespace.
+    #[cfg(feature = "session-replay")]
+    fn replay_unmask(self) -> Self;
+
+    /// Bind a public text field like Rune's `on_edit` and include its committed
+    /// value in window replay when keyboard capture is enabled and the field
+    /// is unmasked. Occupies both `on_edit` and `on_input_change`. If your
+    /// app owns those hooks, use [`Analytics::replay_input_changed`] directly.
+    /// Use a unique key. An edit includes the entire visible field, including
+    /// any prefilled or pasted text. Only bind fields safe to record.
+    ///
+    /// ```
+    /// use posthog_rune::{Analytics, PostHogElExt, PostHogState};
+    /// use rune::{TextEdit, TextStyle, text_input};
+    ///
+    /// #[derive(Default)]
+    /// struct State { analytics: Analytics, search: TextEdit }
+    /// impl PostHogState for State {
+    ///     fn analytics(&mut self) -> &mut Analytics { &mut self.analytics }
+    /// }
+    /// let state = State::default();
+    /// let search = text_input(&state.search, TextStyle::new(16., 500.))
+    ///     .key("search")
+    ///     .replay_unmask()
+    ///     .on_replay_edit(|s: &mut State| &mut s.search);
+    /// ```
+    #[cfg(feature = "session-replay")]
+    fn on_replay_edit<S: PostHogState>(
+        self,
+        field: impl Fn(&mut S) -> &mut rune::TextEdit + Clone + 'static,
+    ) -> Self;
 }
 
 /// A press handler waiting to be paired with an event name.
@@ -101,6 +140,28 @@ impl PostHogElExt for El {
 
     fn ignore_heatmaps(self) -> Self {
         self.data(IgnoreHeatmaps)
+    }
+
+    #[cfg(feature = "session-replay")]
+    fn replay_mask(self) -> Self {
+        self.trace_namespace(crate::replay::NAMESPACE, "mask")
+    }
+
+    #[cfg(feature = "session-replay")]
+    fn replay_unmask(self) -> Self {
+        self.trace_namespace(crate::replay::NAMESPACE, "public")
+    }
+
+    #[cfg(feature = "session-replay")]
+    fn on_replay_edit<S: PostHogState>(
+        self,
+        field: impl Fn(&mut S) -> &mut rune::TextEdit + Clone + 'static,
+    ) -> Self {
+        self.on_edit(field.clone())
+            .on_input_change(move |state: &mut S, tx| {
+                let analytics = state.analytics().clone();
+                analytics.replay_input_changed(field(state), tx);
+            })
     }
 }
 

@@ -27,9 +27,11 @@ Windows, pass a sample launch link to exercise attribution as well.
 cargo run --locked --example desktop -- 'notes://draft?utm_source=demo&utm_campaign=launch'
 ```
 
-To try masked replay on the demo's synthetic counter, run
-`cargo run --locked --example desktop --features session-replay`. Only event
-names are printed. No screenshots are written to disk by the demo.
+To try [window replay](#session-replay), run
+`cargo run --locked --example desktop --features session-replay`. Resize
+the window, click **Save draft** and press Tab. The demo prints frame sizes
+and counts of pointer and keyboard records alongside event names. It keeps
+screenshots in memory and sends them only to the local server.
 
 ## Add to an existing app
 
@@ -306,9 +308,145 @@ event prevents it from updating the stored campaign.
 UI and sends a handled `$exception` with phase, occurrence count and repeat
 status. It omits the panic payload and stack. It covers panics caught by Rune.
 
-**Experimental replay** requires the `session-replay` Cargo feature, an explicit
-public subtree, SDK consent and project permission. For example, given a
-fixed-size 360 × 126 point summary element, hide its rightmost 112 points.
+## Session replay
+
+Replay is experimental and off by default. Enable `features = ["session-replay"]`
+on the `posthog-rune` dependency, allow session recording in your PostHog
+project and choose a recording mode. The SDK checks local consent, project
+settings, session eligibility, throttle and capacity before acquiring frames.
+Its default interval is one second. The app must draw a frame for a sample
+to be taken. If the user started opted out, call
+`analytics.session_replay().start()` after opt-in. Call `.stop()` to stop.
+
+### Whole window
+
+```rust
+use posthog_rune::{PostHog, PostHogElExt, Replay};
+use rune::text;
+
+let options = PostHog::new("phc_...").session_replay(
+    Replay::window()
+        .mask_all_text_inputs(true) // includes ordinary text, default true
+        .mask_all_images(true)      // default true
+        .capture_pointer(true)      // default false
+        .capture_keyboard(true)     // default false
+);
+
+let heading = text("Settings").replay_unmask();
+let balance = text("Account balance").replay_mask();
+```
+
+Pass `options` to `.posthog(options)` and use the elements in your view.
+Window replay follows the main Rune window at its current device size,
+including overlays, scrolling, resizing and zoom. It never captures the
+desktop or other windows.
+
+- Use `.replay_mask()` on a private subtree, including custom controls.
+  Secure elements, including revealed password fields, and explicit masks
+  take precedence over `.replay_unmask()`. A fixed `.mask([x, y, w, h])` uses
+  Rune view points from the top left. Invalid masks drop the whole frame.
+- Only unmask public content. Rune exposes the element tree and draw
+  commands separately. With image masking on, an unmasked image must match
+  the bounds of a public element without a conflicting box. Public labels
+  and inline images can stay hidden where private text overflows its box.
+  When Rune withholds the width of secure text, native replay blacks out
+  that entire horizontal band to hide the length of any overflow.
+  Both element helpers use Rune's inherited
+  `trace_namespace` slot. Apply them after other trace settings on that element.
+- Automatic masks cover Rune text, text inputs and raster image draws.
+  Audit vector artwork, custom drawing, shadows and other effects extending
+  beyond their elements. Use a larger enclosing mask or stop recording for
+  sensitive screens. Replay settings leave analytics text, labels and URL
+  collection unchanged.
+
+The window hook asks Rune for the next rendered frame via `Tx::capture_frame`.
+This includes GPU layers, rotations and blurs. The hook reads geometry from
+that same draw, accounts for layer transforms and expands masks through
+overlapping blur filters. Opaque caches, shaders and native surfaces can
+be covered as a whole when their contents cannot be inspected.
+
+Rune returns unmasked RGBA pixels in app memory. A worker converts them to
+BGRA and blacks out private regions before submitting the buffer to the
+SDK for JPEG encoding. Only one window readback is outstanding at a time.
+Automatic sampling waits at least 100 ms between requests, even if the SDK
+throttle is disabled. Resizes during readback, invalid geometry, a changed
+recording context or more than 64 MiB of BGRA pixels can drop a frame.
+There is no unmasked fallback.
+
+To combine your own `on_frame_drawn` handler with replay, create
+`let mut record = replay.frame_hook(analytics.clone(), app.handle());`
+once and call `record(runtime)` on **every** drawn frame. For headless
+tests without a GPU, `WindowReplay::capture_drawn(&analytics, runtime)`
+is a synchronous CPU helper. It skips unsupported paint operations.
+
+### Interaction metadata
+
+The optional window hooks return control to Rune without consuming input.
+Mouse movement, button down/up and completed primary clicks use rrweb
+incremental records in device pixels. Clicks use Rune's default mouse
+movement tolerance. They describe the gesture independently of whether
+the app handled it. Keyboard activity uses custom `rune:keyboard` records
+with three booleans, `pressed`, `repeat` and `focused`. This hook reads
+neither key identities nor characters.
+
+To include committed text, enable `.capture_keyboard(true)` and bind an
+unmasked field with a **unique key** in the view. Only do this for values
+that are safe to record.
+
+```rust
+use posthog_rune::PostHogElExt;
+use rune::{TextStyle, text_input};
+
+let search = text_input(&s.query, TextStyle::new(16., 500.))
+    .key("search")
+    .replay_unmask()
+    .on_replay_edit(|s: &mut State| &mut s.query);
+```
+
+`on_replay_edit` binds Rune's `on_edit` and `on_input_change`. If your
+app owns those hooks, call `s.analytics.replay_input_changed(&s.query, tx)`
+from `on_input_change`. A `rune:input` record contains the **entire latest
+committed value** of the edited field, including a paste or existing text.
+Edits between samples are coalesced. The field must still match the edit,
+have focus, fit its visible bounds and be clear of covering elements and
+masks. Secure, concealed, substituted, composing and over-1024-byte values
+are excluded from these records. The screenshot has its own masking policy.
+Custom records do not create a virtual keyboard or a PostHog keypress
+count. The visible characters appear in the screenshot itself.
+
+The adapter coalesces consecutive movements and buffers up to 128 recent
+records. It omits inputs more than five seconds older than the frame.
+It checks pointer positions against explicit and secure masks in the
+previous and next sampled frames.
+It suppresses key records for focused private elements in those frames.
+Screen, identity and consent changes clear pending input. Only records
+matching the screenshot's session, identity, dimensions and acquisition
+time are appended to `$snapshot_data` before application `before_send`
+filters. They share the screenshot's delivery and are independent of
+autocapture and heatmaps. Inputs with no subsequent eligible draw may be lost.
+
+### Verify a recording
+
+```sh
+cargo run --locked --example replay_check --features session-replay
+```
+
+The [synthetic example](examples/replay_check.rs) renders a 640 × 360
+trail search into a headless GPU target. It animates a blurred shape, enters
+“Redwood”, clicks Search and keeps a private note masked. By default all
+24 frames go to a loopback server, even if a token is set. No real desktop
+or user input is sampled. A working wgpu adapter is required.
+
+To check a **test project** with recording enabled, set
+`POSTHOG_PROJECT_TOKEN` in the environment and optionally `POSTHOG_HOST`
+(defaults to US Cloud), then append `-- --send` to the command. This writes
+one synthetic session of about 24 seconds, including a screen event and snapshots
+marked `rune_replay_check`. Look up the printed session ID in PostHog to
+confirm delivery. An SDK drain alone cannot confirm hosted playback.
+
+### Isolated public subtree
+
+For a fixed 360 × 126 point summary element, hide its rightmost 112 points.
 
 ```rust
 use posthog_rune::Replay;
@@ -322,16 +460,14 @@ Rune renders the keyed subtree in isolation using `Tx::capture_subtree`.
 **All descendants can be visible, including content normally hidden by a
 covering overlay or ancestor clip.** Only use a dedicated, unique key with
 audited public content. Keep sensitive inputs and dynamic private content
-outside it. There is no automatic detection of secrets. Fixed masks use
+outside it. This mode supports only fixed masks. Automatic masks,
+element overrides and input metadata apply to window replay. Fixed masks use
 `[x, y, width, height]` in points from the subtree's top left. Leave space for
 effects such as shadows. Missing targets, size mismatches and invalid masks
 drop the frame.
 
-The adapter reserves capacity before readback, composites RGBA over black,
-applies masks and submits BGRA to the SDK's JPEG encoder. Sampling follows
-redraws and SDK throttling. If the user was initially opted out, call
-`analytics.session_replay().start()` after opt-in. Call `.stop()` on that
-recorder to stop. To own scheduling, start the recorder yourself and use
+The adapter composites RGBA over black, applies masks and submits BGRA to
+the SDK's JPEG encoder. To own scheduling, start the recorder and use
 `Replay::capture` from a transaction without installing the automatic hook.
 
 ## Hook ownership
@@ -349,7 +485,11 @@ disable its automatic option or register your combined handler afterward.
 | `track_lifecycle(true)` | `on_ready`, `on_focus`, `on_visibility`, `on_quit` | Opened, focused or blurred, foregrounded or backgrounded, quit |
 | `track_panics(true)` | `on_panic` | Enable Rune recovery and call `report_panic` |
 | `shutdown_timeout(duration)` | `on_quit_cleanup` | Two seconds by default, zero skips registration |
-| `session_replay(replay)` | `on_frame_drawn` | Sample the configured public subtree |
+| `session_replay(replay)` | `on_frame_drawn` | Sample the configured window or public subtree |
+| `Replay::window()` | `on_visibility` | Pause window capture when hidden. A combined handler can call `visibility_changed` with lifecycle tracking, or `replay_visibility_changed` without it |
+| `Replay::window().capture_pointer(true)` | `on_window_event` | Call `analytics.replay_pointer(event, tx)` and let Rune continue routing |
+| `Replay::window().capture_keyboard(true)` | `on_window_key` | Forward the metadata with `analytics.replay_key(event)` |
+| `on_replay_edit` | Element `on_edit` and `on_input_change` | Bind an opted-in public field or forward committed edits with `analytics.replay_input_changed(field, tx)` |
 | `observe_all_presses` or `observe_presses`, and `track_screen` | Element `on_any_press` and `on_mount` | One observer per window and one mount handler per route |
 
 For example, preserve an app's existing quit work by combining it explicitly.
@@ -375,6 +515,9 @@ barrier at OS session end, so last-event delivery is best effort.
 
 The integration tests drive Rune runtimes, bind ephemeral loopback ports and
 inspect the SDK's actual requests. Replay tests decode the delivered JPEG.
+The native readback tests need a wgpu adapter. A software adapter such as
+Mesa llvmpipe works. On machines with no adapter, `RUNE_ALLOW_NO_GPU=1`
+allows Rune to skip those tests.
 
 ```sh
 cargo fmt --check
