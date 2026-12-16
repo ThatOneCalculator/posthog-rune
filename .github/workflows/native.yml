@@ -24,8 +24,15 @@ jobs:
           - blacksmith-6vcpu-macos-27
           - blacksmith-4vcpu-windows-2025
     runs-on: ${{ matrix.runner }}
+    env:
+      # Pinned Rune uses Option::map_or_default, unavailable on older runner images.
+      RUSTUP_TOOLCHAIN: "1.100.0"
     steps:
       - uses: actions/checkout@v4
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
+          rustc --version
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libfontconfig1-dev
