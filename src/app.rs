@@ -46,6 +46,8 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             .deep_links
             .then(|| options.attribution.install(&mut options.config));
         let timeout = options.config.shutdown_timeout;
+        #[cfg(feature = "native-crashes")]
+        options.errors.prepare_native(&mut options.config);
         let client = Arc::new(Client::init_blocking(options.config));
         if client.is_disabled() {
             return self;
@@ -61,6 +63,8 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             #[cfg(feature = "session-replay")]
             replay_state: options.replay_state.install(options.replay.as_ref()),
         };
+        #[cfg(feature = "native-crashes")]
+        analytics.start_native();
         let installed = analytics.clone();
         self.handle().update(move |s, _| *s.analytics() = installed);
 
@@ -169,11 +173,11 @@ impl Analytics {
     /// if the OS cannot start the worker.
     pub fn shutdown_on_quit(&self, cleanup: QuitCleanup) {
         self.clear_presses();
-        let client = self.client.clone();
+        let analytics = self.clone();
         let _ = std::thread::Builder::new()
             .name("posthog-rune-shutdown".into())
             .spawn(move || {
-                client.shutdown_blocking(None);
+                analytics.shutdown_blocking(None);
                 cleanup.finish();
             });
     }

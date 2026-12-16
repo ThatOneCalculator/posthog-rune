@@ -344,8 +344,10 @@ fn save_failed(analytics: &Analytics, error: &std::io::Error) {
 
 **Panics.** `track_panics(true)` enables Rune's recovery UI. Each panic
 caught by Rune produces a handled `RunePanic` with `rune_phase`, `rune_count`
-and `rune_repeat`. This requires unwinding. Aborts, native crashes and
-panics outside Rune recovery are outside its scope. With stack capture on,
+and `rune_repeat`. This requires unwinding. For fatal signals and aborts,
+enable [native crash reporting](#native-crash-reporting) separately.
+An ordinary unwind outside Rune recovery does not trigger either path.
+With stack capture on,
 the adapter chains the existing Rust panic hook once and saves unresolved
 frames on the Rune thread before unwinding. Only Rune's recovery callback
 reports the panic. If you install a process hook later, chain the previous
@@ -362,7 +364,7 @@ in the root workspace's `Cargo.toml`.
 
 ```toml
 [profile.release]
-debug = "line-tables-only"
+debug = "limited"
 strip = "none"
 ```
 
@@ -383,6 +385,137 @@ or a tracked route to supply the current screen. When [replay](#session-replay)
 is active, PostHog links the recording by the same session ID. Reporting
 an error never starts a recording. [Try the synthetic check](#verify-a-recording)
 to inspect both together.
+
+### Release symbols
+
+Use `.capture_stack_traces(true).server_side_symbolication(true)` to send
+instruction addresses, module base addresses and build IDs for PostHog to
+resolve. These options work for recoverable errors and Rune panics without a
+helper. Each event includes only the images referenced by its remaining
+frames. Clear `frame.native` in `sanitize_exception` to remove an address,
+or clear `report.frames` to omit the entire stack.
+
+Keep the unstripped build in CI. Use the release profile above at the
+application workspace root. `limited` retains function records that can be
+missing with `line-tables-only` even when a local tool can show the line.
+On macOS, add `split-debuginfo = "packed"` to produce a dSYM. On Linux,
+check for a GNU build ID with `readelf -n`. Build once, upload the symbols
+and distribute a stripped copy of **that same build**.
+
+```sh
+# Build the actual application in its workspace.
+cargo build --locked --release --bin notes
+# From this checkout, first inspect the upload plan.
+python3 scripts/symbols.py upload ../notes/target/release/notes
+# For macOS use the path to notes.dSYM instead.
+HOG_PROJECT_ID=12345 python3 scripts/symbols.py upload ../notes/target/release/notes --send
+```
+
+The [symbol script](scripts/symbols.py) uses `HOG_BIN`, an installed `hog`,
+or a pinned CLI via `npx`. Use `hog auth login` locally. For CI, scope
+`HOG_PERSONAL_API_KEY` with `error_tracking:write` to the upload step and
+set the numeric `HOG_PROJECT_ID` and regional `HOG_HOST`. The script omits
+source contents. Debug symbols can still disclose names and build paths.
+Keep personal keys and symbol files out of the shipped app.
+See [PostHog's Rust symbol guide](https://posthog.com/docs/error-tracking/upload-source-maps/rust).
+
+Run `python3 scripts/symbols.py check` for a local dry run. It builds the
+[synthetic example](examples/symbol_check.rs), strips a temporary copy
+and matches the linker, uploader and two captured debug IDs. One panic is
+intentional. Add `--system-only` to skip the CLI. For a hosted check,
+set the upload credentials plus the matching public `POSTHOG_PROJECT_TOKEN`
+and ingestion `POSTHOG_HOST`, then run `python3 scripts/symbols.py check --send`.
+This uploads the example's symbols and sends one screen and two exceptions
+tagged `rune_symbol_check`. Find the printed session in Error Tracking and
+inspect the stack for `synthetic_save` and `synthetic_refresh` in
+`symbol_check.rs`. Frames without local names use the main executable as
+the app boundary, which can include statically linked dependencies.
+The [CI workflow](.github/workflows/native.yml) keeps
+pull requests local. A manual run on the default branch can upload the
+example's symbols without sending events.
+
+### Native crash reporting
+
+Enable the Cargo feature `native-crashes`, build the matching helper from
+this checkout and package it alongside your app executable. On Windows
+include the `.exe` suffix. On macOS, sign the helper with the app and put it
+in `Contents/MacOS`, or configure an explicit trusted helper path.
+
+```sh
+cargo build --locked --release --features native-crashes --bin posthog-rune-crash-handler
+```
+
+```rust
+use posthog_rune::PostHog;
+
+let options = PostHog::new("phc_...")
+    .app_version(env!("CARGO_PKG_VERSION"))
+    .track_panics(true)
+    .capture_stack_traces(true)
+    .server_side_symbolication(true)
+    .native_crash_reporting(true);
+```
+
+Both the Cargo feature and the runtime option are required. The app looks
+for `posthog-rune-crash-handler` next to its own executable. Override with
+`.native_crash_handler(path)` when packaging it elsewhere. Check
+`analytics.native_crash_status()` after installation. A missing helper or a
+second registration leaves ordinary analytics available. Use one crash
+handler per process and the `Analytics` methods for consent, reset and
+shutdown.
+
+| Platform | Capture mechanism | Release symbols |
+| --- | --- | --- |
+| Linux | Fatal signals including `SIGSEGV` and `SIGABRT`. The app authorizes its helper for ptrace during crash capture. | ELF with GNU build ID |
+| macOS | Mach exceptions and `SIGABRT`. Check your signed app's sandbox and entitlements. | Mach-O UUID and dSYM |
+| Windows | Best-effort unhandled exceptions and CRT aborts through private pipes to the helper. | Local symbols and available PE/PDB IDs. PostHog's Rust uploader does not accept PDBs. |
+
+An aborting Rust panic can reach the native path when the OS delivers a
+supported fault. On Windows, Rust's `std::process::abort()` uses
+[fast-fail](https://learn.microsoft.com/en-us/cpp/intrinsics/fastfail),
+which bypasses in-process handlers. The Windows fixture exercises
+[C runtime abort](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/abort)
+and its `SIGABRT` handler. Forced termination, power loss, hangs, and every possible
+out-of-memory or stack overflow failure cannot be reliably covered.
+The [handler](https://docs.rs/crash-handler/) hands the crash to a separate
+process. Linux and macOS use [minidumper](https://docs.rs/minidumper/).
+Windows uses inherited pipes and the same [dump writer](https://docs.rs/minidump-writer/).
+A failed dump or unwind
+may yield only a generic `NativeCrash`. The helper uses a temporary file for
+process memory and discards it after analysis. It has no PostHog client.
+No minidump is uploaded. The OS may independently produce its own crash logs.
+
+**Recovery and privacy.** The helper saves a compact JSON report under
+`posthog-rune-crashes` in the SDK data root. `.native_crash_directory(path)`
+selects another root. Use private application storage. A memory-only SDK
+requires an explicit directory and a stable bootstrap identity across runs.
+The report includes the reason, time, event UUID, hashed identity, original
+session, last observed screen and version. Stack capture adds up to 64
+module names and relative offsets. Server symbolication adds addresses
+and image IDs. Use non-sensitive screen names. The exception sanitizer
+runs on recovery, after the local report was written.
+
+The next opted-in launch checks the project, host, instance and identity.
+It keeps at most eight reports from the last seven days. Opt-out and reset
+discard pending reports. A mismatched identity also discards a report.
+Accepted reports go through the normal SDK queue as fatal, unhandled
+`$exception` events with `rune_native_crash = true`. They use the original
+time and session for replay correlation. `report.native_crash` identifies
+them in the sanitizer. Returning `false` discards them. A retry uses the same
+event UUID. A local flush is not a server receipt. Events already admitted
+to the SDK follow its normal persistence and consent rules.
+
+Run `cargo test --locked --features native-crashes --test native_crashes`
+to exercise a deliberate child-process crash and restart against a loopback
+endpoint. On Unix, run `ulimit -c 0` in the test shell first to limit core
+files. To test the packaged helper and stripped release together, run
+`python3 scripts/symbols.py check --native`. The [native example](examples/native_crash_check.rs)
+aborts a disposable child and checks the recovered stack's build ID.
+Adding `--send` also uploads its symbols and sends one synthetic screen and
+one unhandled exception tagged `rune_native_check` to the configured test
+project. Use `--both` in place of `--native` to include both examples.
+Create a [Mac test bundle](docs/mac-testing.md) with
+`python3 scripts/make-mac-bundle.py`.
 
 ## Session replay
 
@@ -605,8 +738,9 @@ Mesa llvmpipe works. On machines with no adapter, `RUNE_ALLOW_NO_GPU=1`
 allows Rune to skip those tests.
 
 ```sh
-cargo fmt --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked
-cargo test --locked --all-features
+ulimit -c 0
+cargo test --locked --workspace --all-features
 ```

@@ -2,7 +2,14 @@
 //! The server SDK's global panic capture would report unrelated panics before
 //! Rune can classify them, and would not have this client's session context.
 
+mod images;
+#[cfg(feature = "native-crashes")]
+mod native;
 mod stack;
+
+pub use images::NativeFrame;
+#[cfg(feature = "native-crashes")]
+pub use native::NativeCrashStatus;
 
 use crate::stateful::{Capture, CaptureOutcome};
 use crate::{Analytics, PostHog};
@@ -23,9 +30,22 @@ type Sanitizer = dyn Fn(&mut ExceptionReport) -> bool + Send + Sync;
 #[derive(Clone, Default)]
 pub(crate) struct Settings {
     stacks: bool,
+    server_symbols: bool,
     messages: bool,
     sanitizer: Option<Arc<Sanitizer>>,
     listener: Option<stack::Listener>,
+    #[cfg(feature = "native-crashes")]
+    native: native::Options,
+    #[cfg(feature = "native-crashes")]
+    registration: Option<Arc<native::Registration>>,
+}
+
+#[derive(Clone, Copy)]
+enum Origin<'a> {
+    Manual,
+    Rune(&'a PanicReport),
+    #[cfg(feature = "native-crashes")]
+    Native(&'a posthog_rune_crash::Report),
 }
 
 impl Settings {
@@ -51,10 +71,10 @@ pub struct Exception {
     pub value: String,
 }
 
-/// A client-resolved Rust frame. Source information depends on the build.
+/// A Rust or native frame. Source information depends on the build.
 #[derive(Clone, Debug)]
 pub struct ExceptionFrame {
-    /// Demangled function or a fallback label for an unsymbolicated call site.
+    /// Demangled name, a fallback label, or empty for an unresolved address.
     pub function: String,
     /// Source basename. Absolute build and home paths are omitted.
     pub filename: Option<String>,
@@ -64,6 +84,9 @@ pub struct ExceptionFrame {
     pub column: Option<u32>,
     /// Whether PostHog should consider the frame application code.
     pub in_app: bool,
+    /// Optional native instruction and image data for uploaded release symbols.
+    /// Set this to `None` to send only the locally resolved information.
+    pub native: Option<NativeFrame>,
 }
 
 /// Mutable error data passed to [`PostHog::sanitize_exception`].
@@ -80,6 +103,8 @@ pub struct ExceptionReport {
     pub fingerprint: Option<String>,
     /// Rune recovery phase, absent for manually captured errors.
     pub rune_phase: Option<&'static str>,
+    /// True for a fatal native crash recovered from a previous process.
+    pub native_crash: bool,
 }
 
 /// Per-call options for [`Analytics::capture_exception_with`].
@@ -110,6 +135,15 @@ impl PostHog {
     /// Retain line tables in your build for source information beyond the leaf.
     pub fn capture_stack_traces(mut self, enabled: bool) -> Self {
         self.errors.stacks = enabled;
+        self
+    }
+
+    /// Attach instruction addresses, load addresses and build IDs when
+    /// collecting stacks (default false). Upload symbols from the exact
+    /// build to PostHog before stripping the binary. No source is uploaded
+    /// from the app. Enable [`Self::capture_stack_traces`] separately.
+    pub fn server_side_symbolication(mut self, enabled: bool) -> Self {
+        self.errors.server_symbols = enabled;
         self
     }
 
@@ -153,6 +187,7 @@ impl Analytics {
     /// Capture a handled Rust error and its [`Error::source`] chain. The stack,
     /// when enabled, describes where the error was reported. The SDK attaches
     /// the same screen and session context as for other events.
+    #[inline(always)]
     #[track_caller]
     pub fn capture_exception<E: Error + ?Sized>(&self, error: &E) -> CaptureOutcome {
         self.capture_exception_with(error, ExceptionOptions::new())
@@ -169,16 +204,32 @@ impl Analytics {
     ///     );
     /// }
     /// ```
+    #[inline(always)]
     #[track_caller]
     pub fn capture_exception_with<E: Error + ?Sized>(
         &self,
         error: &E,
         options: ExceptionOptions,
     ) -> CaptureOutcome {
-        let location = Location::caller();
-        self.send_exception(None, || {
+        self.report_error(error, options, Location::caller())
+    }
+
+    // This stable entry point is a boundary for removing the capture
+    // machinery when a stripped build no longer has function names.
+    #[inline(never)]
+    fn report_error<E: Error + ?Sized>(
+        &self,
+        error: &E,
+        options: ExceptionOptions,
+        location: &Location<'_>,
+    ) -> CaptureOutcome {
+        self.send_exception(Origin::Manual, || {
             let frames = if self.errors.stacks {
-                stack::manual(location)
+                stack::manual(
+                    location,
+                    self.errors.server_symbols,
+                    Self::report_error::<E> as *const (),
+                )
             } else {
                 vec![]
             };
@@ -187,6 +238,7 @@ impl Analytics {
                 frames,
                 fingerprint: options.fingerprint,
                 rune_phase: None,
+                native_crash: false,
             }
         })
     }
@@ -200,7 +252,7 @@ impl Analytics {
             .as_ref()
             .and_then(|l| l.take(report.message()));
         let phase = report.phase().as_str();
-        self.send_exception(Some(report), || ExceptionReport {
+        self.send_exception(Origin::Rune(report), || ExceptionReport {
             exceptions: vec![Exception {
                 exception_type: "RunePanic".into(),
                 value: if self.errors.messages {
@@ -209,15 +261,18 @@ impl Analytics {
                     format!("Panic in Rune {phase}")
                 },
             }],
-            frames: pending.map_or_else(Vec::new, stack::resolve),
+            frames: pending.map_or_else(Vec::new, |pending| {
+                stack::resolve(pending, self.errors.server_symbols)
+            }),
             fingerprint: None,
             rune_phase: Some(phase),
+            native_crash: false,
         });
     }
 
     fn send_exception(
         &self,
-        panic: Option<&PanicReport>,
+        origin: Origin<'_>,
         build: impl FnOnce() -> ExceptionReport,
     ) -> CaptureOutcome {
         if self.is_disabled() {
@@ -242,7 +297,7 @@ impl Analytics {
                 {
                     return None;
                 }
-                report.into_event(panic)
+                report.into_event(origin)
             }));
             match event {
                 Ok(Some(event)) => self.capture(event),
@@ -300,21 +355,21 @@ fn bounded(mut text: String, limit: usize) -> String {
 }
 
 impl ExceptionReport {
-    fn into_event(self, panic: Option<&PanicReport>) -> Option<Capture> {
+    fn into_event(self, origin: Origin<'_>) -> Option<Capture> {
         if self.exceptions.is_empty() {
             return None;
         }
         let linked = self.exceptions.len() > 1;
         let mut list = Vec::new();
         for (i, item) in self.exceptions.into_iter().take(MAX_ERRORS).enumerate() {
-            let kind = if i != 0 {
-                "chained"
-            } else if panic.is_some() {
-                "panic"
-            } else {
-                "generic"
+            let (kind, handled) = match origin {
+                _ if i != 0 => ("chained", true),
+                Origin::Rune(_) => ("panic", true),
+                Origin::Manual => ("generic", true),
+                #[cfg(feature = "native-crashes")]
+                Origin::Native(_) => (native::MECHANISM, false),
             };
-            let mut mechanism = json!({"type":kind, "handled":true, "synthetic":false});
+            let mut mechanism = json!({"type":kind, "handled":handled, "synthetic":false});
             if linked {
                 mechanism["exception_id"] = i.into();
                 if i > 0 {
@@ -332,18 +387,15 @@ impl ExceptionReport {
             };
             list.push(json!({"type":item_type,"value":value,"mechanism":mechanism}));
         }
-        if !self.frames.is_empty() {
-            let skip = self.frames.len().saturating_sub(stack::MAX_FRAMES);
-            let frames: Vec<_> = self
-                .frames
-                .into_iter()
-                .skip(skip)
-                .map(ExceptionFrame::into_json)
-                .collect();
-            list[0]["stacktrace"] = json!({"type":"raw","frames":frames});
-        }
         let mut event = Capture::new("$exception");
         let props = &mut event.properties;
+        let (frames, images) = images::encode(self.frames);
+        if !frames.is_empty() {
+            list[0]["stacktrace"] = json!({"type":"raw","frames":frames});
+        }
+        if !images.is_empty() {
+            props.insert("$debug_images".into(), Value::Array(images));
+        }
         props.insert("$exception_level".into(), "error".into());
         props.insert("$exception_list".into(), Value::Array(list));
         if let Some(key) = self
@@ -354,12 +406,16 @@ impl ExceptionReport {
         {
             props.insert("$exception_fingerprint".into(), key.into());
         }
-        if let Some(report) = panic {
+        if let Origin::Rune(report) = origin {
             if let Some(phase) = self.rune_phase {
                 props.insert("rune_phase".into(), phase.into());
             }
             props.insert("rune_count".into(), report.count().into());
             props.insert("rune_repeat".into(), report.is_repeat().into());
+        }
+        #[cfg(feature = "native-crashes")]
+        if let Origin::Native(report) = origin {
+            native::restore(&mut event, report)?;
         }
         Some(event)
     }
@@ -368,10 +424,12 @@ impl ExceptionReport {
 impl ExceptionFrame {
     fn into_json(self) -> Value {
         let mut frame = json!({
-            "function": bounded(self.function, MAX_NAME_BYTES),
             "lang":"rust", "platform":"native", "client_resolved":true,
             "in_app":self.in_app, "synthetic":false,
         });
+        if !self.function.is_empty() {
+            frame["function"] = bounded(self.function, MAX_NAME_BYTES).into();
+        }
         if let Some(file) = self.filename {
             frame["filename"] = bounded(file, MAX_NAME_BYTES).into();
         }

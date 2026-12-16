@@ -89,6 +89,12 @@ fn manual_chain_has_the_reporting_site_and_current_context() {
     let props = &events[1]["properties"];
     assert_eq!(events[1]["event"], "$exception");
     assert_eq!(props["$exception_level"], "error");
+    assert!(props.get("$debug_images").is_none());
+    assert!(
+        !props["$exception_list"]
+            .to_string()
+            .contains("instruction_addr")
+    );
     assert_eq!(props["$screen_name"], "Editor");
     // Stateful ingestion promotes $session_id into the envelope on the wire.
     assert!(events[1]["session_id"].is_string());
@@ -119,6 +125,68 @@ fn manual_chain_has_the_reporting_site_and_current_context() {
     assert_eq!(second["$screen_name"], "Settings");
     assert_eq!(second["$exception_fingerprint"], "document-save");
     assert_eq!(events[3]["session_id"], events[1]["session_id"]);
+}
+
+#[test]
+fn native_addresses_match_registered_images_and_respect_the_sanitizer() {
+    let project = Project::new();
+    let calls = AtomicUsize::new(0);
+    let rt = app(project
+        .options()
+        .capture_stack_traces(true)
+        .server_side_symbolication(true)
+        .sanitize_exception(move |report| {
+            assert!(!report.native_crash);
+            assert!(
+                report
+                    .frames
+                    .iter()
+                    .any(
+                        |f| f.native.as_ref().is_some_and(|n| !n.debug_id().is_empty()
+                            && n.instruction_address() > 0
+                            && !n.module().contains(['/', '\\']))
+                    )
+            );
+            if calls.fetch_add(1, Ordering::Relaxed) == 1 {
+                for frame in &mut report.frames {
+                    frame.native = None;
+                }
+            }
+            true
+        }));
+    save(&rt.state);
+    save(&rt.state);
+    rt.state.flush_blocking();
+    wait_until(|| project.events().len() == 2);
+    let events = project.events();
+    let props = &events[0]["properties"];
+    let modules = props["$debug_images"].as_array().unwrap();
+    let frames = props["$exception_list"][0]["stacktrace"]["frames"]
+        .as_array()
+        .unwrap();
+    let hex = |value: &Value| {
+        u64::from_str_radix(value.as_str().unwrap().strip_prefix("0x").unwrap(), 16).unwrap()
+    };
+    for image in modules {
+        let base = hex(&image["image_addr"]);
+        assert!(!image["code_file"].as_str().unwrap().contains(['/', '\\']));
+        assert!(!image["debug_id"].as_str().unwrap().is_empty());
+        assert!(frames.iter().any(|frame| {
+            frame["image_addr"] == image["image_addr"]
+                && (base..base + image["image_size"].as_u64().unwrap())
+                    .contains(&hex(&frame["instruction_addr"]))
+        }));
+    }
+    assert!(
+        frames
+            .iter()
+            .any(|f| f["in_app"] == true && f["instruction_addr"].is_string())
+    );
+    let filtered = &events[1]["properties"];
+    assert!(filtered.get("$debug_images").is_none());
+    for field in ["instruction_addr", "image_addr", "symbol_addr"] {
+        assert!(!filtered["$exception_list"].to_string().contains(field));
+    }
 }
 
 const PANIC_LINE: u32 = line!() + 3;

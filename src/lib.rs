@@ -41,7 +41,9 @@ mod replay;
 
 pub use app::{PostHogAppExt, PostHogState};
 pub use element::{PostHogElExt, Tracked};
-pub use errors::{Exception, ExceptionFrame, ExceptionOptions, ExceptionReport};
+#[cfg(feature = "native-crashes")]
+pub use errors::NativeCrashStatus;
+pub use errors::{Exception, ExceptionFrame, ExceptionOptions, ExceptionReport, NativeFrame};
 pub use posthog::{FlagValue, PostHogError, stateful};
 #[cfg(feature = "session-replay")]
 pub use replay::{Replay, ReplaySource, WindowReplay};
@@ -129,6 +131,15 @@ impl PostHog {
     /// traces are separate opt-ins. See [`Self::capture_stack_traces`].
     pub fn track_panics(mut self, enabled: bool) -> Self {
         self.panics = enabled;
+        self
+    }
+
+    /// Set the application version attached to events, including crash reports.
+    /// For Cargo applications, pass `env!("CARGO_PKG_VERSION")` from the app.
+    pub fn app_version(mut self, version: impl Into<String>) -> Self {
+        self.config
+            .platform_context
+            .insert("$app_version".into(), version.into().into());
         self
     }
 
@@ -247,6 +258,8 @@ impl Analytics {
     /// Stop collection and discard any in-progress burst or dead click check.
     pub fn opt_out(&self) {
         self.errors.set_active(false);
+        #[cfg(feature = "native-crashes")]
+        self.stop_native(true);
         self.client.opt_out();
         self.clear_presses();
     }
@@ -255,19 +268,27 @@ impl Analytics {
     pub fn opt_in(&self) {
         self.client.opt_in();
         self.errors.set_active(!self.client.is_opt_out());
+        #[cfg(feature = "native-crashes")]
+        self.start_native();
     }
 
     /// Reset the SDK identity, consent choice, campaign and interaction context.
     pub fn reset(&self) {
         self.clear_presses();
+        #[cfg(feature = "native-crashes")]
+        self.stop_native(true);
         self.client.reset();
         self.errors.set_active(!self.client.is_opt_out());
+        #[cfg(feature = "native-crashes")]
+        self.start_native();
     }
 
     /// Identify a user without carrying pending presses across identities.
     pub fn identify(&self, input: impl Into<stateful::Identify>) {
         self.clear_presses();
         self.client.identify(input);
+        #[cfg(feature = "native-crashes")]
+        self.refresh_native_identity();
     }
 
     /// Report a screen and start a new interaction context for it.

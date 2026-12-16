@@ -1,0 +1,58 @@
+name: Native exceptions
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      upload_symbols:
+        description: Upload the checked synthetic example's symbols to PostHog
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libfontconfig1-dev
+      - name: Check the helper and adapter
+        run: cargo check --locked --workspace --all-targets --all-features
+      - name: Test exception capture and crash recovery
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" != Windows ]]; then ulimit -c 0; fi
+          cargo test --locked -p posthog-rune-crash
+          cargo test --locked --features native-crashes --lib --test errors --test panic_hook --test native_crashes
+      - uses: actions/setup-node@v4
+        if: runner.os != 'Windows'
+        with:
+          node-version: 24
+      - name: Verify stripped executable against the upload plan
+        if: runner.os != 'Windows'
+        run: python3 scripts/symbols.py check --both
+      - name: Upload the same build's symbols
+        if: >-
+          github.event_name == 'workflow_dispatch' && inputs.upload_symbols &&
+          github.ref_name == github.event.repository.default_branch && runner.os != 'Windows'
+        env:
+          HOG_PROJECT_ID: ${{ vars.HOG_PROJECT_ID }}
+          HOG_HOST: ${{ vars.HOG_HOST || 'https://us.posthog.com' }}
+          HOG_PERSONAL_API_KEY: ${{ secrets.HOG_PERSONAL_API_KEY }}
+        shell: bash
+        run: |
+          for example in symbol_check native_crash_check; do
+            artifact="target/release/examples/$example"
+            if [[ "$RUNNER_OS" == macOS ]]; then artifact+=.dSYM; fi
+            python3 scripts/symbols.py upload "$artifact" --send
+          done

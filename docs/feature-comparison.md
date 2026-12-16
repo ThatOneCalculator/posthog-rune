@@ -18,7 +18,7 @@ resolved to version 1.21.1 in [Cargo.lock](../Cargo.lock). The
 
 Installing `.posthog(...)` enables reactive flag updates and bounded quit
 cleanup by default. Lifecycle events, screen names, interaction tracking,
-link attribution, panic reports and replay each require explicit setup in the app.
+link attribution, panic reports, native crashes and replay each require explicit setup in the app.
 
 ## Events, identity and delivery
 
@@ -92,6 +92,8 @@ will never record an experiment exposure. [See reactive flags](../README.md#reac
 | Replay interaction and diagnostic data | Rune · Optional movement, button transitions, clicks, keyboard metadata and [opt-in committed values for public fields](../README.md#interaction-metadata) | Pointer activity, optional console and network data | Touches, network telemetry and optional logs |
 | Recording controls | SDK · Start, stop and active state | Start and stop | Start and stop |
 | Error tracking | Rune · [Manual Rust source chains and recovered Rune panics](../README.md#error-tracking), optional messages and symbolicated stacks, sanitization, custom fingerprints, screen and replay context | [Manual exceptions and automatic browser errors](https://posthog.com/docs/libraries/js/usage) | Manual exceptions and crash autocapture |
+| Native crashes | Rune · [Opt-in helper and next-launch recovery](../README.md#native-crash-reporting) for Linux and macOS, best-effort Windows | — | Native crash autocapture |
+| Release symbols | Rune · [ELF and Mach-O/dSYM checks and upload](../README.md#release-symbols) | JavaScript source maps | dSYM upload |
 | Structured log ingestion | — | Logger and `captureLog` | Logger and `captureLog` |
 | Automatic tracing headers | — | [Configured request hosts](https://posthog.com/docs/libraries/js/config) | Configured `URLSession` hosts |
 | Web Vitals | — | Yes | — |

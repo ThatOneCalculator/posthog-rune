@@ -15,6 +15,14 @@ pub struct LocalProject {
 
 impl LocalProject {
     pub fn start(receive: impl Fn(Value) + Send + 'static) -> Self {
+        Self::with_availability(|| true, receive)
+    }
+
+    /// Return HTTP 503 during the offline phase of a delivery test.
+    pub fn with_availability(
+        available: impl Fn() -> bool + Send + 'static,
+        receive: impl Fn(Value) + Send + 'static,
+    ) -> Self {
         let server = Arc::new(Server::http(("127.0.0.1", 0)).unwrap());
         let listener = server.clone();
         let worker = thread::spawn(move || {
@@ -26,6 +34,10 @@ impl LocalProject {
                     "/flags/" => json!({"featureFlags": {"editor": "treatment"}}),
                     "/i/v1/analytics/events" => {
                         let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
+                        if !available() {
+                            let _ = req.respond(Response::empty(503));
+                            continue;
+                        }
                         let mut response = json!({"results": {}});
                         for event in body["batch"].as_array().unwrap() {
                             response["results"][event["uuid"].as_str().unwrap()] =

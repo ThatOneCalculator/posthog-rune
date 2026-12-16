@@ -6,23 +6,46 @@ description = "PostHog analytics and feature flags for native Rune applications"
 repository = "https://github.com/OvertakeWin/posthog-rune"
 publish = false
 
+[workspace]
+resolver = "3"
+members = ["crates/posthog-rune-crash"]
+default-members = ["."]
+exclude = ["target"]
+
+[[bin]]
+name = "posthog-rune-crash-handler"
+path = "src/bin/crash_handler.rs"
+required-features = ["native-crashes"]
+test = false
+
 [[example]]
 name = "replay_check"
 required-features = ["session-replay"]
+
+[[example]]
+name = "native_crash_check"
+required-features = ["native-crashes"]
 
 [features]
 default = ["tls"]
 tls = ["posthog/tls"]
 tls-no-provider = ["posthog/tls-no-provider"]
 session-replay = ["posthog/session-replay"]
+native-crashes = ["dep:posthog-rune-crash", "dep:chrono", "dep:directories-next", "dep:sha2"]
 
 [dependencies]
 backtrace = "0.3.77"
+chrono = { version = "0.4", optional = true }
+directories-next = { version = "2", optional = true }
+findshlibs = "0.10.2"
 posthog = { version = "1.21.1", default-features = false, features = ["stateful"] }
+posthog-rune-crash = { path = "crates/posthog-rune-crash", optional = true }
 rune = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca", default-features = false }
 serde_json = "1"
+sha2 = { version = "0.10", optional = true }
 unicode-segmentation = "1"
 url = "2"
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 base64 = "0.23"
@@ -30,6 +53,9 @@ jpeg-decoder = { version = "0.3", default-features = false }
 rune = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
 tempfile = "3"
 tiny_http = "0.12"
+
+[target.'cfg(windows)'.dev-dependencies]
+libc = "0.2"
 
 # Cargo only applies these patches at the root of the consuming workspace.
 [patch.crates-io]
@@ -46,7 +72,13 @@ accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e4
 [profile.dev]
 debug = 0
 
-# Keep source locations in the examples and integration tests without
+# Keep functions and locations in examples and integration tests without
 # generating debug information for the entire renderer dependency graph.
 [profile.dev.package.posthog-rune]
-debug = "line-tables-only"
+debug = "limited"
+
+# Keep subprogram records as well as line tables for hosted symbolication.
+# A non-inlined, diverging panic can otherwise lack a DW_TAG_subprogram.
+[profile.release.package.posthog-rune]
+debug = "limited"
+strip = "none"
