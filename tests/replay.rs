@@ -258,6 +258,49 @@ fn an_input_dismissing_a_masked_region_stays_private_after_scrolling() {
 }
 
 #[test]
+fn exceptions_and_recorded_frames_share_the_correct_screen_and_session() {
+    let project = Project::new();
+    let config = Replay::window();
+    let mut rt = configured_window(
+        project
+            .options()
+            .track_panics(true)
+            .capture_stack_traces(true),
+        config.clone(),
+    );
+    let mut previous = None;
+    for screen in ["Editor", "Preview"] {
+        rt.state.screen(screen);
+        let session = rt.state.get_session_id().unwrap().to_string();
+        assert_ne!(previous.as_ref(), Some(&session));
+        config.capture_drawn(&rt.state, &rt).unwrap();
+        rt.state.capture_exception(&std::io::Error::other("save"));
+        rt.update(|_, _| panic!("render"));
+        rt.state.flush_blocking();
+        let events = project.events();
+        let snapshot = events
+            .iter()
+            .find(|e| e["event"] == "$snapshot" && e["properties"]["$session_id"] == session)
+            .expect("no snapshot for this session");
+        assert!(snapshot["properties"]["$snapshot_data"].is_array());
+        let reports: Vec<_> = events
+            .iter()
+            .filter(|e| e["event"] == "$exception" && e["session_id"] == session)
+            .collect();
+        assert_eq!(reports.len(), 2);
+        for e in reports {
+            assert_eq!(e["properties"]["$screen_name"], screen);
+            assert!(e["properties"]["$exception_list"][0]["stacktrace"].is_object());
+        }
+        rt.recover_panic();
+        rt.frame(0.);
+        previous = Some(session);
+        rt.state.end_session();
+        rt.state.start_session();
+    }
+}
+
+#[test]
 fn app_filter_sees_and_can_drop_the_complete_snapshot() {
     let project = Project::new();
     let (send, received) = std::sync::mpsc::channel();

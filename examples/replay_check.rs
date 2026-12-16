@@ -1,12 +1,14 @@
 //! A reproducible, synthetic GPU recording. No desktop, host input or user
 //! state is read. The default target is local even when a token is present.
+//! Add --errors to exercise grouping, sanitization and a recovered panic.
 //! See the README before using the explicit --send switch.
 #[path = "desktop/local.rs"]
 mod local;
 
 use posthog_rune::stateful::{Persistence, PersonProfiles};
 use posthog_rune::{
-    Analytics, PostHog, PostHogAppExt, PostHogElExt, PostHogError, PostHogState, Replay,
+    Analytics, ExceptionOptions, PostHog, PostHogAppExt, PostHogElExt, PostHogError, PostHogState,
+    Replay,
 };
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
 use rune::{
@@ -14,7 +16,7 @@ use rune::{
     WindowEvent, el, text, text_input,
 };
 use std::time::{Duration, Instant};
-use std::{env, thread};
+use std::{env, error::Error, fmt, io, thread};
 
 #[derive(Default)]
 struct State {
@@ -22,6 +24,7 @@ struct State {
     query: TextEdit,
     step: usize,
     found: bool,
+    sync_status: Option<&'static str>,
 }
 
 impl PostHogState for State {
@@ -97,7 +100,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 )
                 .child(
                     label(
-                        if done {
+                        if let Some(status) = s.sync_status {
+                            status
+                        } else if done {
                             "4.2 km  /  Easy"
                         } else {
                             "Search by name"
@@ -129,15 +134,73 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         )
 }
 
+#[derive(Debug)]
+struct TrailSyncError(io::Error);
+
+impl fmt::Display for TrailSyncError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Synthetic trail sync failed")
+    }
+}
+
+impl Error for TrailSyncError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+#[inline(never)]
+fn refresh_trails() {
+    panic!("Synthetic trail refresh panic");
+}
+
+#[inline(never)]
+fn check_errors(rt: &mut rune::Runtime<State>, step: usize) {
+    let client = &rt.state.analytics;
+    let group = || ExceptionOptions::new().fingerprint("posthog-rune:synthetic:offline-index");
+    match step {
+        6 | 10 => {
+            rt.state.sync_status = Some("Retrying sync");
+            client.capture_exception(&TrailSyncError(io::Error::other(
+                "Cache offline: demo-path",
+            )));
+        }
+        16 => {
+            rt.state.sync_status = Some("Using offline results");
+            client.capture_exception_with(&io::Error::other("Synthetic index missing"), group());
+        }
+        18 => {
+            client.capture_exception_with(
+                &TrailSyncError(io::Error::other("Synthetic index out of date")),
+                group(),
+            );
+        }
+        21 => {
+            eprintln!("Triggering one intentional Rune panic and recovery");
+            rt.update(|_, _| refresh_trails());
+            rt.recover_panic();
+            rt.state.sync_status = Some("Sync recovered");
+        }
+        _ => {}
+    }
+}
+
 fn main() -> Result<(), &'static str> {
-    let hosted = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
-        [] => false,
-        [arg] if arg == "--send" => true,
-        _ => return Err("Expected no arguments for localhost, or --send for a test project"),
-    };
+    let mut hosted = false;
+    let mut errors = false;
+    for arg in env::args().skip(1) {
+        match arg.as_str() {
+            "--send" if !hosted => hosted = true,
+            "--errors" if !errors => errors = true,
+            _ => return Err("Expected optional --errors and/or --send"),
+        }
+    }
     let local = (!hosted).then(|| {
         local::LocalProject::start(|event| {
             println!("Local server received {}", event["event"]);
+            if event["event"] == "$exception" {
+                println!("{}", event["properties"]["$exception_list"]);
+            }
         })
     });
     let options = if let Some(server) = &local {
@@ -155,8 +218,18 @@ fn main() -> Result<(), &'static str> {
         .capture_keyboard(true)
         .capture_pointer(true);
     let (sent, received) = std::sync::mpsc::channel();
+    let (reported, reports) = std::sync::mpsc::channel();
     let options = options
         .reactive_flags(false)
+        .track_panics(errors)
+        .capture_stack_traces(errors)
+        .capture_error_messages(errors)
+        .sanitize_exception(|report| {
+            for item in &mut report.exceptions {
+                item.value = item.value.replace("demo-path", "[redacted]");
+            }
+            true
+        })
         .session_replay(replay.clone())
         .configure(|c| {
             c.persistence = Persistence::Memory;
@@ -177,6 +250,15 @@ fn main() -> Result<(), &'static str> {
             c.before_send(move |mut event| {
                 let _ = event.insert_prop("$geoip_disable", true);
                 let _ = event.insert_prop("rune_replay_check", true);
+                if errors && event.event_name() == "$exception" {
+                    let _ = event.insert_prop("rune_exception_check", true);
+                    let list = event.properties().get("$exception_list")?;
+                    if list.to_string().contains("demo-path") {
+                        return None;
+                    }
+                    let leaf = list[0]["stacktrace"]["frames"].as_array()?.last()?;
+                    let _ = reported.send(leaf.clone());
+                }
                 if let Some(records) = event
                     .properties()
                     .get("$snapshot_data")
@@ -217,7 +299,11 @@ fn main() -> Result<(), &'static str> {
         thread::sleep(Duration::from_millis(50));
     }
     let mut drawn = replay.frame_hook(client.clone(), handle);
-    client.screen("Rune synthetic replay");
+    client.screen(if errors {
+        "Rune exception check"
+    } else {
+        "Rune synthetic replay"
+    });
     println!(
         "Session {}",
         client.get_session_id().ok_or("Missing session")?
@@ -228,6 +314,9 @@ fn main() -> Result<(), &'static str> {
     let mut clicks = 0;
     let mut edits = 0;
     for step in 0_usize..24 {
+        if errors {
+            check_errors(&mut rt, step);
+        }
         let x = 102. + 30. * step.min(14) as f32 - 36. * step.saturating_sub(15) as f32;
         let y = 118. + 12. * step.saturating_sub(15) as f32;
         rt.update(|s, tx| {
@@ -292,6 +381,18 @@ fn main() -> Result<(), &'static str> {
     );
     if !rt.state.found || edits != 7 || pointers != 24 || clicks != 1 {
         return Err("Expected a successful search with movement, one click and seven edits");
+    }
+    if errors {
+        let leaves: Vec<_> = reports.try_iter().collect();
+        if leaves.len() != 5 {
+            return Err("Expected four recoverable errors and one panic");
+        }
+        for leaf in leaves {
+            println!(
+                "Exception at {} in {}:{}",
+                leaf["function"], leaf["filename"], leaf["lineno"]
+            );
+        }
     }
     Ok(())
 }

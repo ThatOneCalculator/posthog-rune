@@ -34,12 +34,14 @@
 mod app;
 mod attribution;
 mod element;
+mod errors;
 mod interactions;
 #[cfg(feature = "session-replay")]
 mod replay;
 
 pub use app::{PostHogAppExt, PostHogState};
 pub use element::{PostHogElExt, Tracked};
+pub use errors::{Exception, ExceptionFrame, ExceptionOptions, ExceptionReport};
 pub use posthog::{FlagValue, PostHogError, stateful};
 #[cfg(feature = "session-replay")]
 pub use replay::{Replay, ReplaySource, WindowReplay};
@@ -60,6 +62,7 @@ pub struct PostHog {
     config: Config,
     lifecycle: bool,
     panics: bool,
+    errors: errors::Settings,
     presses: PressOptions,
     deep_links: bool,
     attribution: Arc<attribution::Attribution>,
@@ -85,6 +88,7 @@ impl PostHog {
             config,
             lifecycle: false,
             panics: false,
+            errors: errors::Settings::default(),
             presses: PressOptions::default(),
             deep_links: false,
             reactive_flags: true,
@@ -120,8 +124,9 @@ impl PostHog {
         self
     }
 
-    /// Report recovered panics without their messages. Enables Rune's panic
-    /// recovery UI, which changes how the application handles unwinding.
+    /// Report recovered panics. Enables Rune's panic recovery UI, which
+    /// changes how the application handles unwinding. Messages and stack
+    /// traces are separate opt-ins. See [`Self::capture_stack_traces`].
     pub fn track_panics(mut self, enabled: bool) -> Self {
         self.panics = enabled;
         self
@@ -211,6 +216,7 @@ impl PostHog {
 #[derive(Clone)]
 pub struct Analytics {
     client: Arc<Client>,
+    errors: errors::Settings,
     observer: Option<Arc<Observer>>,
     attribution: Option<Arc<attribution::Attribution>>,
     #[cfg(feature = "session-replay")]
@@ -230,6 +236,7 @@ impl Analytics {
     pub fn from_client(client: Arc<Client>) -> Self {
         Self {
             client,
+            errors: errors::Settings::default(),
             observer: None,
             attribution: None,
             #[cfg(feature = "session-replay")]
@@ -239,14 +246,22 @@ impl Analytics {
 
     /// Stop collection and discard any in-progress burst or dead click check.
     pub fn opt_out(&self) {
+        self.errors.set_active(false);
         self.client.opt_out();
         self.clear_presses();
+    }
+
+    /// Enable collection, including any configured Rune panic tracking.
+    pub fn opt_in(&self) {
+        self.client.opt_in();
+        self.errors.set_active(!self.client.is_opt_out());
     }
 
     /// Reset the SDK identity, consent choice, campaign and interaction context.
     pub fn reset(&self) {
         self.clear_presses();
         self.client.reset();
+        self.errors.set_active(!self.client.is_opt_out());
     }
 
     /// Identify a user without carrying pending presses across identities.

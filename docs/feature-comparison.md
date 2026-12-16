@@ -91,7 +91,7 @@ will never record an experiment exposure. [See reactive flags](../README.md#reac
 | Replay privacy | Rune · Window masks text, inputs and raster images by default, with element overrides. Both modes support fixed masks | [Input masking and selector-based controls](https://posthog.com/docs/session-replay/privacy) | Masks text, inputs and images by default |
 | Replay interaction and diagnostic data | Rune · Optional movement, button transitions, clicks, keyboard metadata and [opt-in committed values for public fields](../README.md#interaction-metadata) | Pointer activity, optional console and network data | Touches, network telemetry and optional logs |
 | Recording controls | SDK · Start, stop and active state | Start and stop | Start and stop |
-| Error tracking | Rune · Opt-in handled exceptions for recovered panics, without payload or stack | [Manual exceptions and automatic browser errors](https://posthog.com/docs/libraries/js/usage) | Manual exceptions and crash autocapture |
+| Error tracking | Rune · [Manual Rust source chains and recovered Rune panics](../README.md#error-tracking), optional messages and symbolicated stacks, sanitization, custom fingerprints, screen and replay context | [Manual exceptions and automatic browser errors](https://posthog.com/docs/libraries/js/usage) | Manual exceptions and crash autocapture |
 | Structured log ingestion | — | Logger and `captureLog` | Logger and `captureLog` |
 | Automatic tracing headers | — | [Configured request hosts](https://posthog.com/docs/libraries/js/config) | Configured `URLSession` hosts |
 | Web Vitals | — | Yes | — |

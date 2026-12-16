@@ -302,11 +302,87 @@ If you filter campaign data in `before_send`, check both initial and current
 fields, including their copies in the person properties. Dropping the link
 event prevents it from updating the stored campaign.
 
-## Optional instrumentation
+## Error tracking
 
-**Panic reporting** requires `.track_panics(true)`. It enables Rune's recovery
-UI and sends a handled `$exception` with phase, occurrence count and repeat
-status. It omits the panic payload and stack. It covers panics caught by Rune.
+Pass these options to `App::posthog` to include messages and symbolicated
+stacks. All three switches default to `false` and work independently.
+
+```rust
+use posthog_rune::PostHog;
+
+let options = PostHog::new("phc_...")
+    .track_panics(true)
+    .capture_stack_traces(true)
+    .capture_error_messages(true)
+    .sanitize_exception(|report| {
+        for error in &mut report.exceptions {
+            if error.value.contains("token=") {
+                error.value = "Private request failed".into();
+            }
+        }
+        true
+    });
+```
+
+**Recoverable errors.** Call `analytics.capture_exception(&error)` when
+handling a failed operation. It returns the SDK's `CaptureOutcome`. The
+outer error comes first, followed by its `Error::source()` chain. PostHog
+normally groups occurrences automatically. To group different failures
+under one issue, pass the same stable [fingerprint](https://posthog.com/docs/error-tracking/fingerprints).
+Keep user IDs and other per-occurrence data out of fingerprints.
+
+```rust
+use posthog_rune::{Analytics, ExceptionOptions};
+
+fn save_failed(analytics: &Analytics, error: &std::io::Error) {
+    analytics.capture_exception_with(
+        error,
+        ExceptionOptions::new().fingerprint("editor:save-failed"),
+    );
+}
+```
+
+**Panics.** `track_panics(true)` enables Rune's recovery UI. Each panic
+caught by Rune produces a handled `RunePanic` with `rune_phase`, `rune_count`
+and `rune_repeat`. This requires unwinding. Aborts, native crashes and
+panics outside Rune recovery are outside its scope. With stack capture on,
+the adapter chains the existing Rust panic hook once and saves unresolved
+frames on the Rune thread before unwinding. Only Rune's recovery callback
+reports the panic. If you install a process hook later, chain the previous
+one to preserve the stack. For a custom Rune `on_panic`, leave tracking
+enabled and call `analytics.report_panic(report)` from the combined handler.
+
+**Source locations.** A panic stack points to the failing code. A manual
+stack points to the call that reported the error. The adapter resolves
+symbols locally, keeps source basenames and sends up to 64 frames, with
+the innermost frame last. The call site includes a filename, line and column
+even when symbols are stripped. To preserve function names and locations for
+the rest of the stack, keep debug information with your app, for example
+in the root workspace's `Cargo.toml`.
+
+```toml
+[profile.release]
+debug = "line-tables-only"
+strip = "none"
+```
+
+**Messages and filtering.** Without message capture the adapter uses the
+error type or Rune phase and skips `Display`. Enabling it includes panic
+payload strings and the `Display` value of each source. Rust erases source
+types, so unrecognized sources are called `Error`. The chain is limited to
+50 entries and each value to 2,048 UTF-8 bytes. Messages can contain user
+data. The synchronous `sanitize_exception` callback can edit the entire
+chain, remove frames, or set `report.fingerprint` for either kind of error.
+Return `false` to discard a report. If the callback unwinds, the report
+is also discarded. This filter affects analytics only. The local panic hook
+and Rune recovery UI can still display the original payload.
+
+**Context.** Both paths use the stateful client's `$exception` event,
+consent, queue and `before_send` filters. Use `analytics.screen("Editor")`
+or a tracked route to supply the current screen. When [replay](#session-replay)
+is active, PostHog links the recording by the same session ID. Reporting
+an error never starts a recording. [Try the synthetic check](#verify-a-recording)
+to inspect both together.
 
 ## Session replay
 
@@ -444,6 +520,15 @@ one synthetic session of about 24 seconds, including a screen event and snapshot
 marked `rune_replay_check`. Look up the printed session ID in PostHog to
 confirm delivery. An SDK drain alone cannot confirm hosted playback.
 
+To test error tracking too, run the same example with `-- --errors` locally
+or `-- --errors --send` against a test project. The example intentionally
+triggers one panic, prints it through Rust's existing hook and recovers.
+Look for five `$exception` events marked `rune_exception_check` on the
+`Rune exception check` screen. With default grouping rules, two repeated
+sync errors form one issue, two different offline errors share a custom
+fingerprint, and the panic forms a third issue. Check the redacted cause,
+the `refresh_trails` panic site and the matching recording in Error Tracking.
+
 ### Isolated public subtree
 
 For a fixed 360 × 126 point summary element, hide its rightmost 112 points.
@@ -483,7 +568,7 @@ disable its automatic option or register your combined handler afterward.
 | `dead_clicks(true)` | `on_ready` | Connect the timer to the main window via `watch_dead_clicks` |
 | `deep_link_attribution(true)` | `on_open_url` | Capture the campaign then call `PostHogState::on_open_url` |
 | `track_lifecycle(true)` | `on_ready`, `on_focus`, `on_visibility`, `on_quit` | Opened, focused or blurred, foregrounded or backgrounded, quit |
-| `track_panics(true)` | `on_panic` | Enable Rune recovery and call `report_panic` |
+| `track_panics(true)` | `on_panic` | Enable Rune recovery and call `report_panic`. With `capture_stack_traces(true)`, also chain the process panic hook |
 | `shutdown_timeout(duration)` | `on_quit_cleanup` | Two seconds by default, zero skips registration |
 | `session_replay(replay)` | `on_frame_drawn` | Sample the configured window or public subtree |
 | `Replay::window()` | `on_visibility` | Pause window capture when hidden. A combined handler can call `visibility_changed` with lifecycle tracking, or `replay_visibility_changed` without it |

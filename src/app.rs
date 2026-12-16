@@ -1,11 +1,10 @@
-use crate::stateful::{Capture, Client, FeatureFlagsSubscription};
+use crate::stateful::{Client, FeatureFlagsSubscription};
 use crate::{Analytics, Observer, PostHog};
-use rune::{App, AppHandle, PanicReport, QuitCleanup, Tx};
-use serde_json::json;
+use rune::{App, AppHandle, QuitCleanup, Tx};
 use std::sync::Arc;
 
 /// Access to the app's analytics field for Rune's function-pointer hooks.
-/// Each state owns its own client. No process-wide registration is used.
+/// Each state owns its own client. No client is registered globally.
 pub trait PostHogState: 'static {
     /// Return the same field for the lifetime of the app.
     fn analytics(&mut self) -> &mut Analytics;
@@ -51,8 +50,12 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
         if client.is_disabled() {
             return self;
         }
+        if options.panics {
+            options.errors.enable_panic_traces(!client.is_opt_out());
+        }
         let analytics = Analytics {
             client,
+            errors: options.errors,
             observer: Observer::new(options.presses),
             attribution,
             #[cfg(feature = "session-replay")]
@@ -159,32 +162,6 @@ impl Analytics {
     pub fn quitting(&self) {
         self.clear_presses();
         self.capture("Application Quit");
-    }
-
-    /// Report a caught Rune panic. The panic payload may contain user data,
-    /// so only the phase, count and repeat bit are read.
-    pub fn report_panic(&self, report: &PanicReport) {
-        let phase = report.phase().as_str();
-        let mut event = Capture::new("$exception");
-        event
-            .properties
-            .insert("$exception_level".into(), "error".into());
-        event.properties.insert(
-            "$exception_list".into(),
-            json!([{
-                "type": "RunePanic",
-                "value": format!("Panic in Rune {phase}"),
-                "mechanism": {"type": "panic", "handled": true, "synthetic": false}
-            }]),
-        );
-        event.properties.insert("rune_phase".into(), phase.into());
-        event
-            .properties
-            .insert("rune_count".into(), report.count().into());
-        event
-            .properties
-            .insert("rune_repeat".into(), report.is_repeat().into());
-        self.capture(event);
     }
 
     /// Hand Rune's cleanup token to a worker. Both SDK shutdown and Rune's

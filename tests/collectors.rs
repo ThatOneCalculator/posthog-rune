@@ -180,9 +180,13 @@ fn text_switch_preserves_analytics_labels_in_every_press_collector() {
             .autocapture(true)
             .configure(|cfg| cfg.flush_at = 1),
     );
-    for _ in 0..3 {
+    // Only the last press should be idle. Acknowledge the first two
+    // explicitly so the label check does not race the wall-clock timer.
+    for _ in 0..2 {
         rt.click("internal-key");
+        rt.state.analytics.acknowledge_click();
     }
+    rt.click("internal-key");
     wait_until(|| {
         rt.frame(0.);
         project
