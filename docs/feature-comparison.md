@@ -8,7 +8,7 @@ and [iOS SDK 4.x][ios]. Reviewed December 17, 2026 (UTC).
 A check means the SDK offers the feature, even if it requires an opt-in,
 an extension or a project setting. A cross means there is no built-in
 implementation in the compared version. In the Rune column, **SDK** means
-the [stateful Rust client][rust] pinned to 1.21.1 in [Cargo.lock](../Cargo.lock)
+the [stateful Rust client][rust] pinned to 1.21.3 in [Cargo.lock](../Cargo.lock)
 and exposed through [`Analytics`](../src/lib.rs). **Rune** marks behavior
 added by this adapter.
 
@@ -172,6 +172,6 @@ adds severity and message text to replay. Screen masks do not redact logs.
 [ios-headers]: https://posthog.com/docs/libraries/ios#posthogconfigtracingheaders
 [early]: https://posthog.com/docs/feature-flags/early-access-feature-management
 [recording-rules]: https://posthog.com/docs/session-replay/how-to-control-which-sessions-you-record
-[rust]: https://github.com/PostHog/posthog-rs/blob/c3e43c8e7d6abf3306ea02f4b545eb6d85261b7b/README.md
-[rust-replay]: https://github.com/PostHog/posthog-rs/blob/c3e43c8e7d6abf3306ea02f4b545eb6d85261b7b/docs/session-replay.md#L78-L99
+[rust]: https://github.com/PostHog/posthog-rs/blob/e90bfe917916d9ed9459e6d875926bc4db86fbde/README.md
+[rust-replay]: https://github.com/PostHog/posthog-rs/blob/e90bfe917916d9ed9459e6d875926bc4db86fbde/docs/session-replay.md#L78-L99
 [survey-features]: https://posthog.com/docs/surveys/sdk-feature-support
