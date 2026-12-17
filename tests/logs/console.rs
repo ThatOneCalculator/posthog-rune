@@ -101,6 +101,7 @@ fn replay_alone_has_no_console_and_structured_fields_never_enter_snapshots() {
     }));
     let a = &rt.state;
     wait_until(|| a.session_replay().is_active());
+    assert!(a.register_for_session([("session_only".into(), true.into())].into()));
     let outcome = a.capture_log(
         info("public")
             .target("private")
@@ -117,6 +118,12 @@ fn replay_alone_has_no_console_and_structured_fields_never_enter_snapshots() {
     assert!(submit(a, &project).is_empty());
     assert_eq!(inspected.load(Ordering::Relaxed), 1);
     assert!(project.events().iter().all(|e| e["event"] == "$snapshot"));
+    assert!(
+        project
+            .events()
+            .iter()
+            .all(|e| e["properties"].get("session_only").is_none())
+    );
 }
 
 #[test]

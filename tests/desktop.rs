@@ -1,6 +1,8 @@
 mod support;
 
-use posthog_rune::stateful::{Capture, CaptureOutcome, Persistence};
+use posthog_rune::stateful::{
+    Capture, CaptureOutcome, Persistence, SessionMode, SessionPersistence,
+};
 use posthog_rune::{Analytics, FlagValue, PostHog, PostHogAppExt, PostHogElExt, PostHogState};
 use rune::{
     App, AppSpec, Cx, El, Env, QuitCleanupStatus, QuitReason, QuitResponse, Runtime, Tx, col, el,
@@ -403,6 +405,172 @@ fn consent_and_identity_survive_restarting_the_app() {
     assert_eq!(events[0]["event"], "$identify");
     assert_eq!(events[1]["event"], "created");
     assert_eq!(events[1]["properties"]["source"], "menu");
+}
+
+#[test]
+fn session_properties_follow_clones_and_automatic_events_before_app_filters() {
+    let project = Project::new();
+    let mut rt = desktop(project.options().configure(|c| {
+        c.before_send(|mut event| {
+            if event.remove_prop("private").is_some() {
+                event.insert_prop("filtered", true).unwrap();
+            }
+            Some(event)
+        });
+    }));
+    let a = rt.state.analytics.clone();
+    a.register([("plan".into(), json!("saved"))].into());
+    assert!(
+        a.register_for_session(
+            [
+                ("plan".into(), json!("temporary")),
+                ("flow".into(), json!("new")),
+                ("private".into(), json!("redacted")),
+            ]
+            .into()
+        )
+    );
+    assert!(
+        a.register_for_session(
+            [
+                ("flow".into(), json!("import")),
+                ("steps".into(), json!([1, 2])),
+            ]
+            .into()
+        )
+    );
+    rt.click("save");
+    a.screen("Files");
+    let mut event = Capture::new("override");
+    event.properties.insert("flow".into(), json!("explicit"));
+    a.capture(event);
+    assert!(a.unregister_for_session("flow"));
+    assert!(!a.unregister_for_session("flow"));
+    a.capture("removed");
+    a.reset_session();
+    a.capture("rotated");
+    a.flush_blocking();
+    let events = project.events();
+    assert_eq!(events.len(), 5);
+    assert_eq!(events[0]["event"], "document_saved");
+    assert_eq!(events[1]["event"], "$screen");
+    for event in &events[..4] {
+        assert_eq!(event["properties"]["steps"], json!([1, 2]));
+        assert_eq!(event["properties"]["filtered"], true);
+        assert!(event["properties"].get("private").is_none());
+        assert_eq!(event["properties"]["plan"], "saved");
+    }
+    assert_eq!(events[0]["properties"]["flow"], "import");
+    assert_eq!(events[1]["properties"]["flow"], "import");
+    assert_eq!(events[2]["properties"]["flow"], "explicit");
+    assert!(events[3]["properties"].get("flow").is_none());
+    assert_ne!(events[0]["session_id"], events[4]["session_id"]);
+    assert_eq!(events[4]["properties"]["plan"], "saved");
+    assert!(events[4]["properties"].get("steps").is_none());
+}
+
+#[test]
+fn session_defaults_follow_sdk_rotation_even_without_a_rune_callback() {
+    let project = Project::new();
+    let rt = desktop(project.options());
+    let a = &rt.state.analytics;
+    assert!(!a.register_for_session(HashMap::new()));
+    assert!(!a.is_session_active());
+    assert!(a.register_for_session([("first".into(), true.into())].into()));
+    a.capture("before");
+    // Stand in for an SDK-managed rotation, bypassing the adapter's clear.
+    posthog_rune::stateful::Client::reset_session(a);
+    a.capture("after");
+    assert!(a.register_for_session([("second".into(), true.into())].into()));
+    a.capture("registered_again");
+    a.reset_session();
+    assert!(!a.unregister_for_session("second"));
+    a.shutdown_blocking(None);
+    assert!(!a.register_for_session([("closed".into(), true.into())].into()));
+
+    let events = project.events();
+    assert_eq!(events.len(), 3);
+    assert_ne!(events[0]["session_id"], events[1]["session_id"]);
+    assert_eq!(events[0]["properties"]["first"], true);
+    assert!(events[1]["properties"].get("first").is_none());
+    assert!(events[2]["properties"].get("first").is_none());
+    assert_eq!(events[2]["properties"]["second"], true);
+}
+
+#[test]
+fn session_defaults_obey_manual_sessions_identity_and_consent() {
+    let project = Project::new();
+    let rt = desktop(
+        project
+            .options()
+            .configure(|c| c.session_mode = SessionMode::Manual),
+    );
+    let a = &rt.state.analytics;
+    let set = || a.register_for_session([("flow".into(), json!("active"))].into());
+    assert!(!set());
+    assert!(!a.is_session_active());
+    a.start_session();
+    assert!(set());
+    let mut other = Capture::new("another-session");
+    other.properties.insert(
+        "$session_id".into(),
+        json!(uuid::Uuid::new_v4().to_string()),
+    );
+    a.capture(other);
+    a.capture("current");
+    a.end_session();
+    assert!(!a.unregister_for_session("flow"));
+    assert!(!a.is_session_active());
+    a.start_session();
+    a.capture("another");
+    assert!(set());
+    a.opt_out();
+    assert!(!set());
+    a.opt_in();
+    a.capture("consented-again");
+    assert!(set());
+    a.reset();
+    a.start_session();
+    a.capture("new-person");
+    a.flush_blocking();
+    let events = project.events();
+    assert_eq!(events.len(), 5);
+    for event in events {
+        assert_eq!(
+            event["properties"].get("flow").is_some(),
+            event["event"] == "current"
+        );
+    }
+}
+
+#[test]
+fn restarting_with_a_persistent_session_only_restores_persistent_properties() {
+    let project = Project::new();
+    let storage = tempfile::tempdir().unwrap();
+    let launch = || {
+        desktop(project.options().configure(|c| {
+            c.persistence = Persistence::Directory(storage.path().into());
+            c.session_persistence = SessionPersistence::Persistent;
+        }))
+    };
+    let id = {
+        let rt = launch();
+        let a = &rt.state.analytics;
+        a.register([("persistent".into(), json!(true))].into());
+        assert!(a.register_for_session([("temporary".into(), json!(true))].into()));
+        let id = a.get_session_id().unwrap();
+        a.shutdown_blocking(None);
+        id
+    };
+    let rt = launch();
+    let a = &rt.state.analytics;
+    assert_eq!(a.get_session_id(), Some(id));
+    a.capture("restarted");
+    a.flush_blocking();
+    let events = project.events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["properties"]["persistent"], true);
+    assert!(events[0]["properties"].get("temporary").is_none());
 }
 
 #[test]

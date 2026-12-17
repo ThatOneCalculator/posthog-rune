@@ -27,7 +27,7 @@ Early Access each require explicit setup.
 | Person properties and profile controls | ✅ SDK · `set_person_properties` and `PersonProfiles` | ✅ `setPersonProperties` and `person_profiles` | ✅ `setPersonProperties` and `personProfiles` |
 | Group analytics | ✅ SDK · `group` and `group_identify` | ✅ `group` | ✅ `group` |
 | Properties shared across events | ✅ SDK · `register` and `unregister` | ✅ `register`, `register_once` and `unregister` | ✅ `register` and `unregister` |
-| Session-only properties | ❌ Registered properties need explicit removal | ✅ [`register_for_session`][js-session] and `unregister_for_session` | ❌ No session-scoped registration API |
+| Session-only properties | ✅ Rune · [`register_for_session` and `unregister_for_session`](../README.md#session-only-properties) on installed handles | ✅ [`register_for_session`][js-session] and `unregister_for_session` | ❌ No session-scoped registration API |
 | Session management | ✅ SDK · Automatic or manual, optional continuity after restart | ✅ Automatic, shared across subdomains with default storage | ✅ Automatic, also explicit start and end |
 | Consent | ✅ SDK · Saved opt-in or opt-out, configurable default | ✅ Opt-in, opt-out and [cookieless mode][js-config] | ✅ Saved opt-in or opt-out, configurable default |
 | Edit or drop analytics events | ✅ SDK · `before_send` | ✅ `before_send` | ✅ `setBeforeSend` |

@@ -57,6 +57,7 @@ mod remote;
 #[cfg(feature = "session-replay")]
 mod replay;
 mod screens;
+mod session_properties;
 #[cfg(feature = "surveys")]
 mod surveys;
 
@@ -104,6 +105,7 @@ pub struct PostHog<S = ()> {
 
 struct Options {
     config: Config,
+    session_properties: Arc<session_properties::SessionProperties>,
     lifecycle: bool,
     panics: bool,
     errors: errors::Settings,
@@ -139,6 +141,7 @@ impl PostHog {
             options: Options {
                 attribution: attribution::Attribution::prepare(&mut config),
                 screens: screens::Registration::prepare(&mut config),
+                session_properties: session_properties::SessionProperties::prepare(&mut config),
                 #[cfg(feature = "session-replay")]
                 replay_state: replay::Registration::prepare(&mut config),
                 #[cfg(any(feature = "logs", feature = "session-replay"))]
@@ -310,6 +313,7 @@ impl<S> PostHog<S> {
 #[derive(Clone)]
 pub struct Analytics {
     client: Arc<Client>,
+    session_properties: Option<Arc<session_properties::SessionProperties>>,
     #[cfg(feature = "push")]
     push: push::Push,
     errors: errors::Settings,
@@ -339,6 +343,7 @@ impl Analytics {
     pub fn from_client(client: Arc<Client>) -> Self {
         Self {
             client,
+            session_properties: None,
             #[cfg(feature = "push")]
             push: push::Push::default(),
             errors: errors::Settings::default(),
@@ -361,7 +366,7 @@ impl Analytics {
         self.errors.set_active(false);
         #[cfg(feature = "native-crashes")]
         self.stop_native(true);
-        self.client.opt_out();
+        self.change_session(Client::opt_out);
         #[cfg(feature = "push")]
         self.push.reset(&self.client);
         #[cfg(any(feature = "logs", feature = "session-replay"))]
@@ -399,7 +404,7 @@ impl Analytics {
         if let Some(host) = &self.surveys {
             host.before_reset();
         }
-        self.client.reset();
+        self.change_session(Client::reset);
         #[cfg(feature = "push")]
         self.push.reset(&self.client);
         #[cfg(feature = "early-access")]
@@ -504,6 +509,9 @@ impl Analytics {
             .as_ref()
             .and_then(|service| service.close(timeout));
         let result = self.client.shutdown_blocking(timeout);
+        if let Some(store) = &self.session_properties {
+            store.clear();
+        }
         #[cfg(feature = "logs")]
         if let Some(drain) = _drain {
             drain.wait();

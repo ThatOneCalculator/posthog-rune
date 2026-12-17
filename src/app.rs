@@ -115,6 +115,7 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             options.errors.enable_panic_traces(!client.is_opt_out());
         }
         let analytics = Analytics {
+            session_properties: Some(options.session_properties),
             #[cfg(feature = "push")]
             push: crate::push::Push::connect(push, &client),
             #[cfg(any(feature = "logs", feature = "session-replay"))]

@@ -159,6 +159,32 @@ fn signed_in(analytics: &Analytics, user_id: &str) {
   `Persistence::Directory` for independent apps sharing a token, and
   `Persistence::Memory` for ephemeral storage.
 
+### Session-only properties
+
+Use `register_for_session` for context such as a flow or temporary mode
+that applies to subsequent events from any clone of the installed handle.
+
+```rust
+use posthog_rune::Analytics;
+
+fn import(analytics: &Analytics) {
+    analytics.register_for_session([("flow".into(), "import".into())].into());
+    analytics.capture("files_selected");
+    analytics.unregister_for_session("flow");
+}
+```
+
+Registration can start an automatic foreground session. In manual mode,
+call `start_session()` first. Registration returns `false` for an empty map,
+when opted out, when no session is available, or for `Analytics::from_client`,
+which wraps a client whose hooks are already installed.
+
+Session properties fill missing fields before your `before_send` filters.
+Explicit values and properties already set by the SDK, including `register`,
+take precedence. Reusing a session key replaces its value. Session properties
+never enter replay snapshots. They expire on session rotation, end, reset,
+opt-out or app exit, even when the session ID itself persists across launches.
+
 ### Install and update events
 
 Enable lifecycle tracking and pass the version from the application crate.
