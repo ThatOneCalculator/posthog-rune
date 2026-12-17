@@ -159,6 +159,33 @@ fn signed_in(analytics: &Analytics, user_id: &str) {
   `Persistence::Directory` for independent apps sharing a token, and
   `Persistence::Memory` for ephemeral storage.
 
+### Install and update events
+
+Enable lifecycle tracking and pass the version from the application crate.
+Supply a build number too if you release multiple builds of the same version.
+
+```rust
+use posthog_rune::PostHog;
+
+let options = PostHog::new("phc_...")
+    .track_lifecycle(true)
+    .app_version(env!("CARGO_PKG_VERSION"))
+    .app_build(42);
+```
+
+With disk persistence the first tracked launch sends `Application Installed`
+before `Application Opened`. A change to a known version or build sends
+`Application Updated` with `previous_version` and `previous_build` when
+available. The current values are `$app_version` and `$app_build` on events.
+Numeric builds travel as integers. A build label such as `42-beta` stays a string.
+
+The adapter keeps the last launch's version and build under
+`posthog-rune-lifecycle`, scoped to the project, host and instance.
+This marker survives `reset()` and window recreation. It advances even if
+consent or a filter suppresses the event, so it won't be sent later.
+Memory-only clients and clients without usable storage skip install and
+update detection. Other lifecycle events still work.
+
 ### AI trace feedback and metrics
 
 Use the same `$ai_trace_id` as the generation you're evaluating. The SDK
@@ -994,7 +1021,7 @@ disable its automatic option or register your combined handler afterward.
 | `capture_push_notification_opened(true)` | Process-wide `rune_notify::on_click`, plus `on_open_url` on Windows | Capture opens and forward the click to `PostHogState::on_notification_click` |
 | `watch_push_permission(true)` with subscriptions | `on_focus`, plus process-wide `rune_notify::on_permission_change` on Linux | Check permission at startup and when focused. Shares the lifecycle hook when enabled |
 | `apns_subscriptions(bundle_id)` | Permission hooks above and `on_remote_notification_token` | Register iOS device tokens and forward results to `PostHogState::on_remote_notification_token` |
-| `track_lifecycle(true)` | `on_ready`, `on_focus`, `on_visibility`, `on_quit` | Opened, focused or blurred, foregrounded or backgrounded, quit |
+| `track_lifecycle(true)` | `on_ready`, `on_focus`, `on_visibility`, `on_quit` | Install and update at setup, opened, focused or blurred, foregrounded or backgrounded, quit |
 | `track_panics(true)` | `on_panic` | Enable Rune recovery and call `report_panic`. With `capture_stack_traces(true)`, also chain the process panic hook |
 | `shutdown_timeout(duration)` | `on_quit_cleanup` | Two seconds by default, zero skips registration |
 | `session_replay(replay)` | `on_frame_drawn` | Sample the configured window or public subtree |

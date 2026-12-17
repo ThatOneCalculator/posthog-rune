@@ -46,7 +46,7 @@ mod element;
 mod endpoint;
 mod errors;
 mod interactions;
-#[cfg(any(feature = "early-access", feature = "surveys", feature = "push"))]
+mod lifecycle;
 mod local_state;
 #[cfg(any(feature = "logs", feature = "session-replay"))]
 mod logs;
@@ -184,8 +184,10 @@ impl<S> PostHog<S> {
         self
     }
 
-    /// Track ready, focus, visibility and quit. Visibility also drives SDK
-    /// foreground/background session handling for this app's main window.
+    /// Track install, update, ready, focus, visibility and quit. Install and
+    /// update detection requires disk storage. Set [`Self::app_version`] and
+    /// optionally [`Self::app_build`] so the app can detect release changes.
+    /// Visibility drives the main window's foreground/background session handling.
     pub fn track_lifecycle(mut self, enabled: bool) -> Self {
         self.options.lifecycle = enabled;
         self
@@ -206,6 +208,20 @@ impl<S> PostHog<S> {
             .config
             .platform_context
             .insert("$app_version".into(), version.into().into());
+        self
+    }
+
+    /// Set the app build number or label. Numeric build numbers are sent as
+    /// integers, including when supplied as strings.
+    pub fn app_build(mut self, build: impl ToString) -> Self {
+        let build = build.to_string();
+        let value = build
+            .parse::<i64>()
+            .map_or_else(|_| build.into(), Into::into);
+        self.options
+            .config
+            .platform_context
+            .insert("$app_build".into(), value);
         self
     }
 

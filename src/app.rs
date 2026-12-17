@@ -95,12 +95,17 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
                 .as_ref()
                 .is_some_and(crate::ReplaySource::console),
         );
+        let installation =
+            crate::lifecycle::Installation::prepare(&mut options.config, options.lifecycle);
         let client = Arc::new(Client::init_blocking(options.config));
         if client.is_disabled() {
             #[cfg(feature = "push")]
             return options.push.install(self);
             #[cfg(not(feature = "push"))]
             return self;
+        }
+        if let Some(installation) = installation {
+            installation.record(&client);
         }
         #[cfg(feature = "surveys")]
         if let Some(host) = &surveys {

@@ -47,7 +47,7 @@ the saved choice and restores the configured default.
 | Feature | posthog-rune | [JavaScript web][js] | [iOS][ios] |
 | --- | --- | --- | --- |
 | Lifecycle | ✅ Rune · Opt-in open, focus, blur, foreground, background and quit | ✅ Page views and page leaves | ✅ Open and foreground/background transitions by default |
-| Automatic install and update events | ❌ `app_version` adds version context only | 📱 Browser pages have no app install lifecycle | ✅ [Install and update events][ios-lifecycle] by default |
+| Automatic install and update events | ✅ Rune · [Lifecycle tracking with disk storage](../README.md#install-and-update-events), version and optional build number | 📱 Browser pages have no app install lifecycle | ✅ [Install and update events][ios-lifecycle] by default |
 | Screen or page navigation | ✅ Rune · [Automatic per-window routes](../README.md#automatic-screen-tracking), previous screen, visible duration, keyed mounts or manual `screen` | ✅ Automatic page views, optional history changes and manual events | ✅ Automatic UIKit screens, SwiftUI view modifier or manual `screen` |
 | Named action events | ✅ Rune · `.track(...).on_press(...)` after a handler returns | ✅ Call `capture` in a handler | ✅ Call `capture` in a handler |
 | Interaction autocapture | 🟡 Rune · Opt-in primary pointer downs with an optional key filter. Keyboard activation needs explicit tracking | ✅ DOM clicks and form interactions | ✅ Opt-in UIKit controls and SwiftUI taps |

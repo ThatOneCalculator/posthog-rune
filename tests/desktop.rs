@@ -126,6 +126,153 @@ fn lifecycle_screen_and_bounded_quit_reach_ingestion() {
 }
 
 #[test]
+fn lifecycle_compares_releases_once_per_installation_before_opened() {
+    let project = Project::new();
+    let storage = tempfile::tempdir().unwrap();
+    let launch = |version: &str, build: &str, instance: &str| {
+        desktop(
+            project
+                .options()
+                .track_lifecycle(true)
+                .app_version(version)
+                .app_build(build)
+                .configure(|c| {
+                    c.persistence = Persistence::Directory(storage.path().into());
+                    c.instance_name = instance.into();
+                }),
+        )
+    };
+    {
+        let rt = launch("1.0", "12", "editor");
+        rt.state.analytics.ready();
+        rt.state.analytics.reset();
+        rt.state.analytics.shutdown_blocking(None);
+    }
+    for (version, build, instance) in [
+        ("1.0", "12", "editor"),
+        ("1.0", "13-beta", "editor"),
+        ("2.0", "13-beta", "editor"),
+        ("2.0", "13-beta", "viewer"),
+    ] {
+        let rt = launch(version, build, instance);
+        rt.state.analytics.shutdown_blocking(None);
+    }
+    let events = project.events();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| e["event"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "Application Installed",
+            "Application Opened",
+            "Application Opened",
+            "Application Opened",
+            "Application Updated",
+            "Application Opened",
+            "Application Updated",
+            "Application Opened",
+            "Application Installed",
+            "Application Opened",
+        ]
+    );
+    assert_eq!(events[0]["properties"]["$app_build"], 12);
+    assert_eq!(events[0]["properties"]["$app_version"], "1.0");
+    let update = &events[4]["properties"];
+    assert_eq!(update["previous_build"], 12);
+    assert_eq!(update["previous_version"], "1.0");
+    assert_eq!(update["$app_build"], "13-beta");
+    assert_eq!(events[6]["properties"]["previous_build"], "13-beta");
+    assert_eq!(events[6]["properties"]["$app_version"], "2.0");
+    assert!(events[7]["properties"].get("previous_build").is_none());
+}
+
+#[test]
+fn version_only_lifecycle_respects_filters_and_never_backfills_after_opt_out() {
+    let project = Project::new();
+    let storage = tempfile::tempdir().unwrap();
+    let options = |version: &str| {
+        project.options().app_version(version).configure(|c| {
+            c.persistence = Persistence::Directory(storage.path().into());
+        })
+    };
+    desktop(options("1"))
+        .state
+        .analytics
+        .shutdown_blocking(None);
+    assert!(!storage.path().join("posthog-rune-lifecycle").exists());
+    {
+        let rt = desktop(options("1").track_lifecycle(true).opt_out_by_default(true));
+        rt.state.analytics.opt_in();
+        rt.state.analytics.shutdown_blocking(None);
+    }
+    assert!(project.events().is_empty());
+    for (version, filter) in [("1", false), ("2", true), ("2", false), ("3", false)] {
+        let rt = desktop(options(version).track_lifecycle(true).configure(|c| {
+            if filter {
+                c.before_send(|e| (e.event_name() != "Application Updated").then_some(e));
+            }
+        }));
+        rt.state.analytics.shutdown_blocking(None);
+    }
+    let events = project.events();
+    assert_eq!(events.len(), 5);
+    assert!(
+        events[..3]
+            .iter()
+            .all(|e| e["event"] == "Application Opened")
+    );
+    assert_eq!(events[3]["event"], "Application Updated");
+    assert_eq!(events[3]["properties"]["previous_version"], "2");
+    assert_eq!(events[3]["properties"]["$app_version"], "3");
+    assert!(events[3]["properties"].get("previous_build").is_none());
+}
+
+#[test]
+fn unavailable_storage_never_claims_an_install_or_advances_the_release() {
+    let project = Project::new();
+    let storage = tempfile::tempdir().unwrap();
+    let launch = |version| {
+        desktop(
+            project
+                .options()
+                .track_lifecycle(true)
+                .app_version(version)
+                .configure(|c| c.persistence = Persistence::Directory(storage.path().into())),
+        )
+    };
+    let first = launch("1");
+    let path = storage
+        .path()
+        .join("posthog-rune-lifecycle")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let original = std::fs::read(&path).unwrap();
+    // A concurrent SDK instance cannot acquire the namespace lock.
+    let other = launch("2");
+    other.state.analytics.shutdown_blocking(None);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    first.state.analytics.shutdown_blocking(None);
+    drop((first, other));
+    std::fs::write(&path, "broken").unwrap();
+    launch("3").state.analytics.shutdown_blocking(None);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "broken");
+    let events = project.events();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["event"] == "Application Installed")
+            .count(),
+        1
+    );
+    assert!(!events.iter().any(|e| e["event"] == "Application Updated"));
+}
+
+#[test]
 fn explicit_tracking_is_independent_of_autocapture_and_rerenders() {
     let project = Project::new();
     let mut rt = desktop(project.options());

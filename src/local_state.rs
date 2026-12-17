@@ -44,14 +44,23 @@ impl LocalState {
         Self(file)
     }
 
-    pub fn load<T: DeserializeOwned + Default>(&self) -> T {
-        self.0
+    /// Only a missing file counts as a new installation.
+    pub fn read<T: DeserializeOwned>(&self) -> io::Result<Option<T>> {
+        let path = self
+            .0
             .as_ref()
-            .and_then(|path| {
-                let f = File::open(path).ok()?;
-                serde_json::from_reader(f.take(512 * 1024)).ok()
-            })
-            .unwrap_or_default()
+            .ok_or_else(|| io::Error::other("no local storage"))?;
+        let f = match File::open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        Ok(Some(serde_json::from_reader(f.take(512 * 1024))?))
+    }
+
+    #[cfg(any(feature = "early-access", feature = "surveys", feature = "push"))]
+    pub fn load<T: DeserializeOwned + Default>(&self) -> T {
+        self.read().ok().flatten().unwrap_or_default()
     }
 
     pub fn save(&self, value: &impl Serialize) -> io::Result<()> {
