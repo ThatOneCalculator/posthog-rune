@@ -1,14 +1,15 @@
 //! A reproducible, synthetic GPU recording. No desktop, host input or user
 //! state is read. The default target is local even when a token is present.
 //! Add --errors to exercise grouping, sanitization and a recovered panic.
+//! Add --logs to test the replay console and, with the logs feature, OTLP.
 //! See the README before using the explicit --send switch.
 #[path = "desktop/local.rs"]
 mod local;
 
 use posthog_rune::stateful::{Persistence, PersonProfiles};
 use posthog_rune::{
-    Analytics, ExceptionOptions, PostHog, PostHogAppExt, PostHogElExt, PostHogError, PostHogState,
-    Replay,
+    Analytics, ExceptionOptions, LogRecord, PostHog, PostHogAppExt, PostHogElExt, PostHogError,
+    PostHogState, Replay, rune_log,
 };
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
 use rune::{
@@ -185,18 +186,42 @@ fn check_errors(rt: &mut rune::Runtime<State>, step: usize) {
     }
 }
 
+const LOG_TARGET: &str = "rune_replay_check";
+
+fn check_logs(client: &Analytics, step: usize) {
+    match step {
+        2 => rune_log::info!(target: LOG_TARGET, "Trail search started"),
+        10 => rune_log::warn!(target: LOG_TARGET, "Trail search using local cache"),
+        16 => {
+            let _ = client.capture_log(
+                LogRecord::new(rune_log::Level::Info, "Trail search completed")
+                    .target(LOG_TARGET)
+                    .attribute("result_count", 1)
+                    .attribute("cache_hit", true),
+            );
+        }
+        _ => {}
+    }
+}
+
 fn main() -> Result<(), &'static str> {
     let mut hosted = false;
     let mut errors = false;
+    let mut logs = false;
     for arg in env::args().skip(1) {
         match arg.as_str() {
             "--send" if !hosted => hosted = true,
             "--errors" if !errors => errors = true,
-            _ => return Err("Expected optional --errors and/or --send"),
+            "--logs" if !logs => logs = true,
+            _ => return Err("Expected optional --errors, --logs and/or --send"),
         }
     }
     let local = (!hosted).then(|| {
         local::LocalProject::start(|event| {
+            if event.get("resourceLogs").is_some() {
+                println!("Local server received an OTLP log batch");
+                return;
+            }
             println!("Local server received {}", event["event"]);
             if event["event"] == "$exception" {
                 println!("{}", event["properties"]["$exception_list"]);
@@ -214,13 +239,21 @@ fn main() -> Result<(), &'static str> {
         PostHog::new(key)
             .host(env::var("POSTHOG_HOST").unwrap_or_else(|_| "https://us.i.posthog.com".into()))
     };
+    #[cfg(feature = "logs")]
+    let options = options
+        .logs(logs)
+        .log_service_name("posthog-rune-replay-check");
     let replay = Replay::window()
+        .capture_console(logs)
         .capture_keyboard(true)
         .capture_pointer(true);
     let (sent, received) = std::sync::mpsc::channel();
     let (reported, reports) = std::sync::mpsc::channel();
     let options = options
         .reactive_flags(false)
+        .before_log(|record| {
+            (record.target == LOG_TARGET).then(|| record.attribute("rune_log_check", true))
+        })
         .track_panics(errors)
         .capture_stack_traces(errors)
         .capture_error_messages(errors)
@@ -274,7 +307,11 @@ fn main() -> Result<(), &'static str> {
                         })
                         .count();
                     let edit = records.iter().any(|r| r["data"]["tag"] == "rune:input");
-                    let _ = sent.send((pointer, clicks, edit));
+                    let console = records
+                        .iter()
+                        .filter(|r| r["type"] == 6 && r["data"]["plugin"] == "rrweb/console@1")
+                        .count();
+                    let _ = sent.send((pointer, clicks, edit, console));
                 }
                 Some(event)
             });
@@ -299,6 +336,11 @@ fn main() -> Result<(), &'static str> {
         thread::sleep(Duration::from_millis(50));
     }
     let mut drawn = replay.frame_hook(client.clone(), handle);
+    if logs {
+        client
+            .install_rune_logger()
+            .map_err(|_| "Cannot install Rune logger")?;
+    }
     client.screen(if errors {
         "Rune exception check"
     } else {
@@ -313,7 +355,11 @@ fn main() -> Result<(), &'static str> {
     let mut pointers = 0;
     let mut clicks = 0;
     let mut edits = 0;
+    let mut messages = 0;
     for step in 0_usize..24 {
+        if logs {
+            check_logs(&client, step);
+        }
         if errors {
             check_errors(&mut rt, step);
         }
@@ -359,19 +405,20 @@ fn main() -> Result<(), &'static str> {
         renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
         drawn(&rt);
         rt.frame(0.);
-        let (pointer, count, edit) = received
+        let (pointer, count, edit, console) = received
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| "Missing encoded frame")?;
         pointers += usize::from(pointer);
         clicks += count;
         edits += usize::from(edit);
+        messages += console;
         if step != 23 {
             // Give hosted playback enough active time for Replay Vision.
             thread::sleep(Duration::from_millis(if hosted { 1000 } else { 120 }));
         }
     }
     println!(
-        "Encoded 24 frames, {pointers} with pointer records, {clicks} click and {edits} text changes"
+        "Encoded 24 frames, {pointers} with pointer records, {clicks} click, {edits} text changes and {messages} console messages"
     );
     println!(
         "SDK drain {:?}",
@@ -381,6 +428,17 @@ fn main() -> Result<(), &'static str> {
     );
     if !rt.state.found || edits != 7 || pointers != 24 || clicks != 1 {
         return Err("Expected a successful search with movement, one click and seven edits");
+    }
+    if messages != if logs { 3 } else { 0 } {
+        return Err("Unexpected replay console message count");
+    }
+    #[cfg(feature = "logs")]
+    if logs {
+        let stats = client.log_stats();
+        println!("Structured logs {stats:?}");
+        if stats.sent != 3 || stats.accepted != 3 || stats.dropped != 0 {
+            return Err("Expected delivery of three structured logs");
+        }
     }
     if errors {
         let leaves: Vec<_> = reports.try_iter().collect();

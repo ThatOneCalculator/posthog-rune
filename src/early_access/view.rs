@@ -417,7 +417,7 @@ impl Panel {
                     .role("link")
                     .mt(15.)
                     .child(line("Documentation", 14., 400., BLUE))
-                    .on_press_tx(move |_: &mut S, tx| {
+                    .on_press(move |_: &mut S, tx: &mut rune::Tx| {
                         let _ = tx.open_url(&url);
                     }),
             );

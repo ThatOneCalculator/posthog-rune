@@ -74,6 +74,15 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
         let surveys = options
             .surveys
             .then(|| crate::surveys::Surveys::new(&mut options.config, self.handle()));
+        #[cfg(any(feature = "logs", feature = "session-replay"))]
+        let logs = options.logs.build(
+            &options.config,
+            #[cfg(feature = "session-replay")]
+            options
+                .replay
+                .as_ref()
+                .is_some_and(crate::ReplaySource::console),
+        );
         let client = Arc::new(Client::init_blocking(options.config));
         if client.is_disabled() {
             return self;
@@ -86,6 +95,8 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             options.errors.enable_panic_traces(!client.is_opt_out());
         }
         let analytics = Analytics {
+            #[cfg(any(feature = "logs", feature = "session-replay"))]
+            logs: logs.map(|setup| setup.connect(&client, screens.as_ref())),
             client,
             errors: options.errors,
             observer: Observer::new(options.presses),
@@ -110,7 +121,12 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
                 .on_close(|s, tx| s.analytics().screen_window_closed(tx.window_key()));
         }
         #[cfg(feature = "session-replay")]
-        let watch_visibility = tracking || analytics.replay_state.is_some();
+        let watch_visibility = tracking
+            || analytics.replay_state.is_some()
+            || analytics
+                .logs
+                .as_ref()
+                .is_some_and(|logs| logs.has_console());
         #[cfg(not(feature = "session-replay"))]
         let watch_visibility = tracking;
         if options.lifecycle {

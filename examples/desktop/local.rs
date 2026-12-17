@@ -110,6 +110,16 @@ impl LocalProject {
                         }
                         response
                     }
+                    #[cfg(feature = "logs")]
+                    "/i/v1/logs" => {
+                        let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
+                        if !available() {
+                            let _ = req.respond(Response::empty(503));
+                            continue;
+                        }
+                        receive(body);
+                        json!({})
+                    }
                     "/s/" => {
                         let frames: Vec<Value> = serde_json::from_reader(req.as_reader()).unwrap();
                         for frame in frames {

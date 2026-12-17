@@ -38,8 +38,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libfontconfig1-dev
       - name: Check the helper and adapter
         run: cargo check --locked --workspace --all-targets --all-features
-      - name: Test navigation, surveys, early access, click collectors and the live heatmap feed
-        run: cargo test --locked --all-features --test navigation --test collectors --test surveys --test early_access
+      - name: Verify the Rune revision and minimal consumer builds
+        if: runner.os == 'Linux'
+        run: |
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          manifest=$(cargo metadata --locked --format-version 1 --filter-platform "$host" | python3 -c 'import json, sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune"))')
+          root=$(dirname "$manifest")/../..
+          python3 "$root/scripts/check_rune_pins.py" --rune-manifest "$root/Cargo.toml"
+          cargo check --locked --lib --no-default-features --features session-replay
+          cargo check --locked --lib --no-default-features --features logs
+      - name: Test navigation, engagement, click collectors, heatmaps and logs
+        run: cargo test --locked --all-features --test navigation --test collectors --test surveys --test early_access --test logs --test log_conflict
       - name: Test exception capture and crash recovery
         shell: bash
         run: |

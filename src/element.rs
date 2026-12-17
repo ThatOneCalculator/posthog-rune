@@ -108,7 +108,7 @@ impl Tracked {
 
     /// As [`Self::on_press`], with access to the original Rune transaction.
     pub fn on_press_tx<S: PostHogState>(self, action: impl Fn(&mut S, &mut Tx) + 'static) -> El {
-        self.element.chain_on_press_tx(move |s: &mut S, tx| {
+        self.element.chain_on_press(move |s: &mut S, tx: &mut Tx| {
             action(s, tx);
             s.analytics().capture(self.event);
         })

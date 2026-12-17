@@ -38,7 +38,7 @@ impl Card<'_> {
                                     .cursor(Cursor::Pointer)
                                     .focusable(true)
                                     .press_on_return()
-                                    .on_press_tx(move |_: &mut S, tx| {
+                                    .on_press(move |_: &mut S, tx: &mut rune::Tx| {
                                         let _ = tx.open_url(&url);
                                     });
                             }

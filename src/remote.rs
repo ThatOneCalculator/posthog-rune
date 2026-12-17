@@ -9,19 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use url::Url;
 
-pub(crate) fn web_url(url: &Url) -> bool {
-    matches!(url.scheme(), "https" | "http")
-        && url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none()
-}
+pub(crate) use crate::endpoint::{timeout, web_url};
 
 pub(crate) fn endpoint(config: &Config, resource: &str) -> Option<Url> {
-    let host = posthog::EndpointManager::determine_server_host(config.host.trim());
-    let mut url = Url::parse(&host).ok()?;
-    if !web_url(&url) || url.query().is_some() || url.fragment().is_some() {
-        return None;
-    }
+    let mut url = crate::endpoint::ingestion(config)?;
     url.path_segments_mut()
         .ok()?
         .pop_if_empty()
@@ -29,14 +20,6 @@ pub(crate) fn endpoint(config: &Config, resource: &str) -> Option<Url> {
     url.query_pairs_mut()
         .append_pair("token", config.project_token.trim());
     Some(url)
-}
-
-pub(crate) fn timeout(config: &Config) -> Duration {
-    if config.request_timeout.is_zero() {
-        Duration::from_secs(10)
-    } else {
-        config.request_timeout.min(Duration::from_secs(60))
-    }
 }
 
 pub(crate) fn fetch(url: Url, timeout: Duration) -> Option<serde_json::Value> {

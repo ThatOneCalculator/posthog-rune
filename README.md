@@ -36,6 +36,10 @@ the window, click **Save draft** and press Tab. The demo prints frame sizes
 and counts of pointer and keyboard records alongside event names. It keeps
 screenshots in memory and sends them only to the local server.
 
+To try [replay console messages and structured logs](#logs), run
+`cargo run --locked --features session-replay,logs --example replay_check -- --logs`.
+It renders a synthetic search and checks delivery to a local server.
+
 To try the [native survey gallery](#native-surveys), run
 `cargo run --locked --features surveys --example survey`. Its ten examples
 use the same local, in-memory server and require no credentials. Choose
@@ -54,15 +58,15 @@ For a sibling checkout, add these dependencies to the app's manifest.
 ```toml
 [dependencies]
 posthog-rune = { path = "../posthog-rune" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "bcb26bc50e446a44666663c313ee8c097cc52dca" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2" }
 ```
 
-**Copy the entire `[patch.crates-io]` table from [Cargo.toml](Cargo.toml) into
-the consuming workspace root.** Cargo ignores patches in dependencies. Use
-the same URL and revision for every Rune crate and patch. This checkout pins
-one [Rune revision](https://github.com/anomalyco/rune/tree/bcb26bc50e446a44666663c313ee8c097cc52dca)
-with nine patches. Recheck that revision's manifest when updating. The
-adapter leaves Rune's optional features to the app.
+Use the same Git URL and revision for every Rune crate. This
+[Rune revision](https://github.com/anomalyco/rune/tree/b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2)
+requires **no workspace patches**. If upgrading from the previous pin, remove
+the nine Rune-specific entries from the workspace's `[patch.crates-io]` table.
+Follow [Rune's upgrade guide](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md#bumping-rune)
+when changing revisions. CI checks the pins against Rune's own manifest.
 
 Add an `Analytics` field to your state. Several Rune hooks take function
 pointers, so they get the client from the state of the app handling the event.
@@ -505,6 +509,33 @@ If you filter campaign data in `before_send`, check both initial and current
 fields, including their copies in the person properties. Dropping the link
 event prevents it from updating the stored campaign.
 
+## Logs
+
+| Destination | Cargo feature | Enable in the app |
+| --- | --- | --- |
+| Console messages next to replay frames | `session-replay` | `.session_replay(Replay::window().capture_console(true))` |
+| Structured records in PostHog Logs | `logs` | `.logs(true).log_service_name("notes")` |
+
+Both are opt-in. Send a typed record directly from an installed handle.
+
+```rust
+use posthog_rune::{Analytics, LogRecord, rune_log::Level};
+
+fn saved(analytics: &Analytics, bytes: u64) {
+    let _ = analytics.capture_log(
+        LogRecord::new(Level::Info, "Draft saved")
+            .target("editor")
+            .attribute("bytes", bytes),
+    );
+}
+```
+
+For Rune macros, call `analytics.install_rune_logger()` once after setup.
+If the app already has a logger, forward records to `analytics.rune_logger()`.
+Use `.before_log(...)` to filter both paths. Replay masks only protect pixels
+and input data. See [logging setup, privacy and delivery](docs/logs.md) for
+an example with both destinations and a filter.
+
 ## Error tracking
 
 Pass these options to `App::posthog` to include messages and symbolicated
@@ -848,7 +879,7 @@ The [synthetic example](examples/replay_check.rs) renders a 640 × 360
 trail search into a headless GPU target. It animates a blurred shape, enters
 “Redwood”, clicks Search and keeps a private note masked. By default all
 24 frames go to a loopback server, even if a token is set. No real desktop
-or user input is sampled. A working wgpu adapter is required.
+or user input is sampled. A working Rune GPU adapter is required.
 
 To check a **test project** with recording enabled, set
 `POSTHOG_PROJECT_TOKEN` in the environment and optionally `POSTHOG_HOST`
@@ -856,6 +887,10 @@ To check a **test project** with recording enabled, set
 one synthetic session of about 24 seconds, including a screen event and snapshots
 marked `rune_replay_check`. Look up the printed session ID in PostHog to
 confirm delivery. An SDK drain alone cannot confirm hosted playback.
+
+Add `--logs` to the example arguments for two info messages and one warning
+in the replay console. Enable the `logs` Cargo feature as well to send the
+same three records to [PostHog Logs](docs/logs.md#verify-delivery).
 
 To test error tracking too, run the same example with `-- --errors` locally
 or `-- --errors --send` against a test project. The example intentionally
@@ -912,7 +947,7 @@ disable its automatic option or register your combined handler afterward.
 | `track_panics(true)` | `on_panic` | Enable Rune recovery and call `report_panic`. With `capture_stack_traces(true)`, also chain the process panic hook |
 | `shutdown_timeout(duration)` | `on_quit_cleanup` | Two seconds by default, zero skips registration |
 | `session_replay(replay)` | `on_frame_drawn` | Sample the configured window or public subtree |
-| `Replay::window()` | `on_visibility` | Pause window capture when hidden. A combined handler can call `visibility_changed` with lifecycle tracking, or `replay_visibility_changed` without it |
+| `Replay::window()` or subtree `capture_console(true)` | `on_visibility` | Pause window capture and clear pending console messages when hidden. A combined handler can call `visibility_changed` with lifecycle tracking, or `replay_visibility_changed` without it |
 | `Replay::window().capture_pointer(true)` | `on_window_event` | Call `analytics.replay_pointer(event, tx)` and let Rune continue routing |
 | `Replay::window().capture_keyboard(true)` | `on_window_key` | Forward the metadata with `analytics.replay_key(event)` |
 | `on_replay_edit` | Element `on_edit` and `on_input_change` | Bind an opted-in public field or forward committed edits with `analytics.replay_input_changed(field, tx)` |
@@ -948,7 +983,7 @@ barrier at OS session end, so last-event delivery is best effort.
 
 The integration tests drive Rune runtimes, bind ephemeral loopback ports and
 inspect the SDK's actual requests. Replay tests decode the delivered JPEG.
-The native readback tests need a wgpu adapter. A software adapter such as
+The native readback tests need a Rune GPU adapter. A software adapter such as
 Mesa llvmpipe works. On machines with no adapter, `RUNE_ALLOW_NO_GPU=1`
 allows Rune to skip those tests.
 

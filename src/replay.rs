@@ -27,6 +27,7 @@ pub struct Replay {
     key: &'static str,
     size: (u32, u32),
     masks: Vec<[u32; 4]>,
+    console: bool,
 }
 
 /// The two recording modes accepted by [`PostHog::session_replay`].
@@ -51,6 +52,13 @@ impl From<WindowReplay> for ReplaySource {
 }
 
 impl ReplaySource {
+    pub(crate) fn console(&self) -> bool {
+        match self {
+            Self::Window(window) => window.console,
+            Self::Subtree(replay) => replay.console,
+        }
+    }
+
     pub(crate) fn install<S: PostHogState>(self, app: App<S>, analytics: &Analytics) -> App<S> {
         let recorder = analytics.session_replay();
         recorder.start();
@@ -83,7 +91,15 @@ impl Replay {
             key,
             size,
             masks: vec![],
+            console: false,
         }
+    }
+
+    /// Include application logs in replay, even if emitted outside the subtree.
+    /// Off by default. Text and image masks do not redact log messages.
+    pub fn capture_console(mut self, enabled: bool) -> Self {
+        self.console = enabled;
+        self
     }
 
     /// Black out a fixed `[x, y, width, height]` in points relative to the

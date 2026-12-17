@@ -36,10 +36,14 @@ mod attribution;
 #[cfg(feature = "early-access")]
 mod early_access;
 mod element;
+#[cfg(any(feature = "early-access", feature = "surveys", feature = "logs"))]
+mod endpoint;
 mod errors;
 mod interactions;
 #[cfg(any(feature = "early-access", feature = "surveys"))]
 mod local_state;
+#[cfg(any(feature = "logs", feature = "session-replay"))]
+mod logs;
 #[cfg(any(feature = "early-access", feature = "surveys"))]
 mod remote;
 #[cfg(feature = "session-replay")]
@@ -55,9 +59,15 @@ pub use element::{PostHogElExt, Tracked};
 #[cfg(feature = "native-crashes")]
 pub use errors::NativeCrashStatus;
 pub use errors::{Exception, ExceptionFrame, ExceptionOptions, ExceptionReport, NativeFrame};
+#[cfg(feature = "logs")]
+pub use logs::LogStats;
+#[cfg(any(feature = "logs", feature = "session-replay"))]
+pub use logs::{InstallLoggerError, LogOutcome, LogRecord, RuneLogger};
 pub use posthog::{FlagValue, PostHogError, stateful};
 #[cfg(feature = "session-replay")]
 pub use replay::{Replay, ReplaySource, WindowReplay};
+#[cfg(any(feature = "logs", feature = "session-replay"))]
+pub use rune_log;
 pub use screens::PostHogSharedWindowExt;
 #[cfg(feature = "surveys")]
 pub use surveys::SurveyStatus;
@@ -99,6 +109,8 @@ struct Options {
     replay: Option<ReplaySource>,
     #[cfg(feature = "session-replay")]
     replay_state: replay::Registration,
+    #[cfg(any(feature = "logs", feature = "session-replay"))]
+    logs: logs::Settings,
 }
 
 impl PostHog {
@@ -115,6 +127,8 @@ impl PostHog {
                 screens: screens::Registration::prepare(&mut config),
                 #[cfg(feature = "session-replay")]
                 replay_state: replay::Registration::prepare(&mut config),
+                #[cfg(any(feature = "logs", feature = "session-replay"))]
+                logs: logs::Settings::prepare(&mut config),
                 config,
                 lifecycle: false,
                 panics: false,
@@ -274,6 +288,8 @@ pub struct Analytics {
     surveys: Option<surveys::Surveys>,
     #[cfg(feature = "session-replay")]
     replay_state: Option<Arc<replay::WindowState>>,
+    #[cfg(any(feature = "logs", feature = "session-replay"))]
+    logs: Option<Arc<logs::Service>>,
 }
 
 impl Default for Analytics {
@@ -299,6 +315,8 @@ impl Analytics {
             surveys: None,
             #[cfg(feature = "session-replay")]
             replay_state: None,
+            #[cfg(any(feature = "logs", feature = "session-replay"))]
+            logs: None,
         }
     }
 
@@ -308,6 +326,10 @@ impl Analytics {
         #[cfg(feature = "native-crashes")]
         self.stop_native(true);
         self.client.opt_out();
+        #[cfg(any(feature = "logs", feature = "session-replay"))]
+        if let Some(service) = &self.logs {
+            service.opt_out();
+        }
         #[cfg(feature = "early-access")]
         self.clear_early_access(false);
         #[cfg(feature = "surveys")]
@@ -327,6 +349,10 @@ impl Analytics {
     /// Reset the SDK identity, consent choice, campaign, navigation and interaction context.
     pub fn reset(&self) {
         self.clear_presses();
+        #[cfg(any(feature = "logs", feature = "session-replay"))]
+        if let Some(service) = &self.logs {
+            service.new_identity();
+        }
         #[cfg(feature = "native-crashes")]
         self.stop_native(true);
         #[cfg(feature = "surveys")]
@@ -345,11 +371,25 @@ impl Analytics {
     /// Identify a user without carrying pending presses across identities.
     pub fn identify(&self, input: impl Into<stateful::Identify>) {
         self.clear_presses();
-        #[cfg(any(feature = "surveys", feature = "early-access"))]
+        #[cfg(any(
+            feature = "surveys",
+            feature = "early-access",
+            feature = "logs",
+            feature = "session-replay"
+        ))]
         let previous = self.get_distinct_id();
         self.client.identify(input);
-        #[cfg(any(feature = "surveys", feature = "early-access"))]
+        #[cfg(any(
+            feature = "surveys",
+            feature = "early-access",
+            feature = "logs",
+            feature = "session-replay"
+        ))]
         if self.get_distinct_id() != previous {
+            #[cfg(any(feature = "logs", feature = "session-replay"))]
+            if let Some(service) = &self.logs {
+                service.new_identity();
+            }
             #[cfg(feature = "early-access")]
             self.clear_early_access(false);
             #[cfg(feature = "surveys")]
@@ -367,7 +407,17 @@ impl Analytics {
             return tracker.manual(self, screen.into());
         }
         self.clear_presses();
-        self.client.screen(screen)
+        let screen = screen.into();
+        #[cfg(feature = "logs")]
+        let name = screen.name.clone();
+        let result = self.client.screen(screen);
+        #[cfg(feature = "logs")]
+        if let Some(logs) = &self.logs
+            && matches!(result, stateful::CaptureOutcome::Accepted { .. })
+        {
+            logs.set_screen(name);
+        }
+        result
     }
 
     /// Finish tracked visits and detach any crash monitor before waiting
@@ -380,7 +430,17 @@ impl Analytics {
         self.finish_screens();
         #[cfg(feature = "native-crashes")]
         self.stop_native(false);
-        self.client.shutdown_blocking(timeout)
+        #[cfg(any(feature = "logs", feature = "session-replay"))]
+        let _drain = self
+            .logs
+            .as_ref()
+            .and_then(|service| service.close(timeout));
+        let result = self.client.shutdown_blocking(timeout);
+        #[cfg(feature = "logs")]
+        if let Some(drain) = _drain {
+            drain.wait();
+        }
+        result
     }
 
     /// Cancel the most recent pending dead click check. Useful for actions

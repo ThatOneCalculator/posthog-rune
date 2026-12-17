@@ -278,6 +278,9 @@ impl Analytics {
     /// Forward from a custom `on_visibility` hook if lifecycle tracking is off.
     /// [`Self::visibility_changed`] already does this when tracking lifecycle.
     pub fn replay_visibility_changed(&self, visible: bool) {
+        if let Some(logs) = &self.logs {
+            logs.visibility(visible);
+        }
         if let Some(state) = &self.replay_state {
             state.visible.store(visible, Ordering::Release);
             if !visible {

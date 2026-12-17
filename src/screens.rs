@@ -230,6 +230,14 @@ impl State {
 }
 
 impl Tracker {
+    #[cfg(feature = "logs")]
+    pub(crate) fn log_context(&self) -> Option<(String, String)> {
+        let state = self.state.lock().unwrap();
+        let key = state.current();
+        let visit = state.visits.get(key)?;
+        Some((key.to_owned(), visit.name.to_string()))
+    }
+
     fn attach(&self, event: &mut Event) {
         // Recovered crashes carry historical context. Replay is encoded
         // asynchronously and needs the screen at frame acquisition.

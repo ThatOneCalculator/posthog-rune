@@ -18,7 +18,7 @@ resolved to version 1.21.1 in [Cargo.lock](../Cargo.lock). The
 
 Installing `.posthog(...)` enables reactive flag updates and bounded quit
 cleanup by default. Lifecycle events, screen names, interaction tracking,
-link attribution, panic reports, native crashes, replay, surveys and Early
+link attribution, panic reports, native crashes, replay, logs, surveys and Early
 Access Features each require explicit setup in the app.
 
 ## Events, identity and delivery
@@ -92,12 +92,14 @@ will never record an experiment exposure. [See reactive flags](../README.md#reac
 | --- | --- | --- | --- |
 | Session replay | Rune · Experimental [whole-window replay](../README.md#session-replay) or isolated public subtree | [DOM recording](https://posthog.com/docs/session-replay/installation/web) | [Native screenshots](https://posthog.com/docs/session-replay/installation/ios) |
 | Replay privacy | Rune · Window masks text, inputs and raster images by default, with element overrides. Both modes support fixed masks | [Input masking and selector-based controls](https://posthog.com/docs/session-replay/privacy) | Masks text, inputs and images by default |
-| Replay interaction and diagnostic data | Rune · Optional movement, button transitions, clicks, keyboard metadata and [opt-in committed values for public fields](../README.md#interaction-metadata) | Pointer activity, optional console and network data | Touches, network telemetry and optional logs |
+| Replay interactions | Rune · Optional movement, button transitions, clicks, keyboard metadata and [opt-in committed values for public fields](../README.md#interaction-metadata) | Pointer and keyboard activity | Touches |
+| Replay console logs | Rune · [Opt-in Rune messages](logs.md#replay-console) on window or subtree recordings | Optional console messages | Optional console messages |
+| Replay network recording | — | Optional network data | Optional network telemetry |
 | Recording controls | SDK · Start, stop and active state | Start and stop | Start and stop |
 | Error tracking | Rune · [Manual Rust source chains and recovered Rune panics](../README.md#error-tracking), optional messages and symbolicated stacks, sanitization, custom fingerprints, screen and replay context | [Manual exceptions and automatic browser errors](https://posthog.com/docs/libraries/js/usage) | Manual exceptions and crash autocapture |
 | Native crashes | Rune · [Opt-in helper and next-launch recovery](../README.md#native-crash-reporting) for Linux and macOS, best-effort Windows | — | Native crash autocapture |
 | Release symbols | Rune · [ELF and Mach-O/dSYM checks and upload](../README.md#release-symbols) | JavaScript source maps | dSYM upload |
-| Structured log ingestion | — | Logger and `captureLog` | Logger and `captureLog` |
+| Structured log ingestion | Rune · [`rune-log` and typed `capture_log` records](logs.md#structured-logs) with session, person and screen context | Logger and `captureLog` | Logger and `captureLog` |
 | Automatic tracing headers | — | [Configured request hosts](https://posthog.com/docs/libraries/js/config) | Configured `URLSession` hosts |
 | Web Vitals | — | Yes | — |
 | Surveys | Rune · [App-triggered native API surveys](surveys.md) with [rich descriptions and images](surveys.md#rich-descriptions-and-images), shuffling and linked flags | Popovers and custom UI | Standard mobile UI or custom delegate |

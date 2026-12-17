@@ -159,7 +159,7 @@ impl Card<'_> {
                     .border(1., c.border)
                     .hover_scale(1.1)
                     .child(icon(asset!("close"), 12.).color(c.input_text))
-                    .on_press_tx(control::<S>(self.key, Action::Close)),
+                    .on_press(control::<S>(self.key, Action::Close)),
             );
         }
         #[cfg(feature = "session-replay")]
@@ -261,7 +261,7 @@ impl Card<'_> {
                 .button(format!("ph-survey-rating-{value}"), &value.to_string())
                 .role("radio")
                 .checked(on)
-                .on_press_tx(control::<S>(self.key, Action::Rate(value)));
+                .on_press(control::<S>(self.key, Action::Rate(value)));
             if emoji {
                 let (image, title) = face(scale, value);
                 let size = 48f32.min(self.content_width / scale as f32);
@@ -378,7 +378,7 @@ impl Card<'_> {
                 .border(1., if checked { c.selected } else { c.border })
                 .hover_border(if checked { c.selected } else { c.subtle })
                 .focus_ring(2., 2., c.outline)
-                .on_press_tx(control::<S>(self.key, Action::Choose(i)))
+                .on_press(control::<S>(self.key, Action::Choose(i)))
                 .child(
                     row().w_full().gap(8.).items_center().child(mark).child(
                         line(
@@ -485,7 +485,7 @@ impl Card<'_> {
                     .hover_scale(1.02)
                     .press_scale(0.98)
                     .child(line(back_title, 13.333, 600., 15., c.text))
-                    .on_press_tx(control::<S>(self.key, Action::Back)),
+                    .on_press(control::<S>(self.key, Action::Back)),
             );
         }
         if !q.is_some_and(Question::instant) {
@@ -514,7 +514,7 @@ impl Card<'_> {
                 submit = submit
                     .hover_scale(1.02)
                     .press_scale(0.98)
-                    .on_press_tx(control::<S>(self.key, action));
+                    .on_press(control::<S>(self.key, action));
             }
             buttons = buttons.child(submit);
         }
@@ -532,7 +532,7 @@ impl Card<'_> {
                             .border_sides([0., 0., 1., 0.], c.text)
                             .opacity(0.7),
                     )
-                    .on_press_tx(control::<S>(self.key, Action::Skip)),
+                    .on_press(control::<S>(self.key, Action::Skip)),
             );
         }
         if a["whiteLabel"] != true {
@@ -557,7 +557,7 @@ impl Card<'_> {
                     .hover_group()
                     .child(line("Survey by", 11., 500., 12., c.text).group_opacity(0.6, 1.))
                     .child(el().size(80., 14.).child(logo).group_opacity(0.6, 1.))
-                    .on_press_tx(|_: &mut S, tx| {
+                    .on_press(|_: &mut S, tx: &mut rune::Tx| {
                         let _ = tx.open_url("https://posthog.com/surveys?utm_source=survey-footer");
                     }),
             );

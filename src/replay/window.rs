@@ -28,6 +28,7 @@ pub(super) struct Options {
 #[must_use]
 pub struct WindowReplay {
     pub(super) options: Options,
+    pub(super) console: bool,
     masks: Vec<[u32; 4]>,
 }
 
@@ -55,11 +56,19 @@ impl Replay {
                 keyboard: false,
             },
             masks: Vec::new(),
+            console: false,
         }
     }
 }
 
 impl WindowReplay {
+    /// Attach Rune log messages to the replay console. Off by default.
+    /// Use [`PostHog::before_log`](crate::PostHog::before_log) to redact messages.
+    pub fn capture_console(mut self, enabled: bool) -> Self {
+        self.console = enabled;
+        self
+    }
+
     /// Always black out a fixed `[x, y, width, height]` area in Rune view
     /// points. Invalid or out-of-bounds masks reject the frame.
     pub fn mask(mut self, rect: [u32; 4]) -> Self {
