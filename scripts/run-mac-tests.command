@@ -58,6 +58,7 @@ xcrun --find dwarfdump >/dev/null
 xcrun --find otool >/dev/null
 result "macOS $(sw_vers -productVersion) $(uname -m)"
 result "$(rustc --version)"
+run_check "push subscriptions and opens" cargo test --locked --features push --test push
 run_check "helper tests" cargo test --locked -p posthog-rune-crash
 run_check "Rune errors and panic hook" cargo test --locked --features native-crashes --lib --test errors --test panic_hook
 run_check "native crash and restart" cargo test --locked --features native-crashes --test native_crashes -- --test-threads=1

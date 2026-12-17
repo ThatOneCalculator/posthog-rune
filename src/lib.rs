@@ -36,14 +36,21 @@ mod attribution;
 #[cfg(feature = "early-access")]
 mod early_access;
 mod element;
-#[cfg(any(feature = "early-access", feature = "surveys", feature = "logs"))]
+#[cfg(any(
+    feature = "early-access",
+    feature = "surveys",
+    feature = "logs",
+    feature = "push"
+))]
 mod endpoint;
 mod errors;
 mod interactions;
-#[cfg(any(feature = "early-access", feature = "surveys"))]
+#[cfg(any(feature = "early-access", feature = "surveys", feature = "push"))]
 mod local_state;
 #[cfg(any(feature = "logs", feature = "session-replay"))]
 mod logs;
+#[cfg(feature = "push")]
+mod push;
 #[cfg(any(feature = "early-access", feature = "surveys"))]
 mod remote;
 #[cfg(feature = "session-replay")]
@@ -64,10 +71,14 @@ pub use logs::LogStats;
 #[cfg(any(feature = "logs", feature = "session-replay"))]
 pub use logs::{InstallLoggerError, LogOutcome, LogRecord, RuneLogger};
 pub use posthog::{FlagValue, PostHogError, stateful};
+#[cfg(feature = "push")]
+pub use push::{PushOpen, PushSubscriptionStatus};
 #[cfg(feature = "session-replay")]
 pub use replay::{Replay, ReplaySource, WindowReplay};
 #[cfg(any(feature = "logs", feature = "session-replay"))]
 pub use rune_log;
+#[cfg(feature = "push")]
+pub use rune_notify;
 pub use screens::PostHogSharedWindowExt;
 #[cfg(feature = "surveys")]
 pub use surveys::SurveyStatus;
@@ -97,6 +108,8 @@ struct Options {
     errors: errors::Settings,
     presses: PressOptions,
     deep_links: bool,
+    #[cfg(feature = "push")]
+    push: push::Settings,
     attribution: Arc<attribution::Attribution>,
     reactive_flags: bool,
     initial_screen: Option<&'static str>,
@@ -135,6 +148,8 @@ impl PostHog {
                 errors: errors::Settings::default(),
                 presses: PressOptions::default(),
                 deep_links: false,
+                #[cfg(feature = "push")]
+                push: push::Settings::default(),
                 reactive_flags: true,
                 initial_screen: None,
                 #[cfg(feature = "early-access")]
@@ -278,6 +293,8 @@ impl<S> PostHog<S> {
 #[derive(Clone)]
 pub struct Analytics {
     client: Arc<Client>,
+    #[cfg(feature = "push")]
+    push: push::Push,
     errors: errors::Settings,
     observer: Option<Arc<Observer>>,
     attribution: Option<Arc<attribution::Attribution>>,
@@ -305,6 +322,8 @@ impl Analytics {
     pub fn from_client(client: Arc<Client>) -> Self {
         Self {
             client,
+            #[cfg(feature = "push")]
+            push: push::Push::default(),
             errors: errors::Settings::default(),
             observer: None,
             attribution: None,
@@ -326,6 +345,8 @@ impl Analytics {
         #[cfg(feature = "native-crashes")]
         self.stop_native(true);
         self.client.opt_out();
+        #[cfg(feature = "push")]
+        self.push.reset(&self.client);
         #[cfg(any(feature = "logs", feature = "session-replay"))]
         if let Some(service) = &self.logs {
             service.opt_out();
@@ -341,6 +362,8 @@ impl Analytics {
     /// Enable collection, including any configured Rune panic tracking.
     pub fn opt_in(&self) {
         self.client.opt_in();
+        #[cfg(feature = "push")]
+        self.push.identity_changed(&self.client);
         self.errors.set_active(!self.client.is_opt_out());
         #[cfg(feature = "native-crashes")]
         self.start_native();
@@ -360,6 +383,8 @@ impl Analytics {
             host.before_reset();
         }
         self.client.reset();
+        #[cfg(feature = "push")]
+        self.push.reset(&self.client);
         #[cfg(feature = "early-access")]
         self.clear_early_access(false);
         self.reset_screens();
@@ -372,6 +397,7 @@ impl Analytics {
     pub fn identify(&self, input: impl Into<stateful::Identify>) {
         self.clear_presses();
         #[cfg(any(
+            feature = "push",
             feature = "surveys",
             feature = "early-access",
             feature = "logs",
@@ -380,12 +406,15 @@ impl Analytics {
         let previous = self.get_distinct_id();
         self.client.identify(input);
         #[cfg(any(
+            feature = "push",
             feature = "surveys",
             feature = "early-access",
             feature = "logs",
             feature = "session-replay"
         ))]
         if self.get_distinct_id() != previous {
+            #[cfg(feature = "push")]
+            self.push.identity_changed(&self.client);
             #[cfg(any(feature = "logs", feature = "session-replay"))]
             if let Some(service) = &self.logs {
                 service.new_identity();
@@ -420,6 +449,26 @@ impl Analytics {
         result
     }
 
+    /// Request delivery from the SDK and any enabled log or push workers.
+    /// The report covers SDK delivery. Each optional worker has its own status.
+    #[cfg(any(feature = "logs", feature = "push"))]
+    pub fn flush_blocking(&self) -> stateful::DrainReport {
+        #[cfg(feature = "logs")]
+        let logs = self.logs.as_ref().and_then(|service| service.begin_flush());
+        #[cfg(feature = "push")]
+        let push = self.push.drain(None, false);
+        let report = self.client.flush_blocking();
+        #[cfg(feature = "logs")]
+        if let Some(drain) = logs {
+            drain.wait();
+        }
+        #[cfg(feature = "push")]
+        if let Some(drain) = push {
+            drain.wait();
+        }
+        report
+    }
+
     /// Finish tracked visits and detach any crash monitor before waiting
     /// for SDK shutdown. Pass `None` to use the configured timeout.
     pub fn shutdown_blocking(&self, timeout: Option<Duration>) -> stateful::DrainReport {
@@ -430,6 +479,8 @@ impl Analytics {
         self.finish_screens();
         #[cfg(feature = "native-crashes")]
         self.stop_native(false);
+        #[cfg(feature = "push")]
+        let push = self.push.drain(timeout, true);
         #[cfg(any(feature = "logs", feature = "session-replay"))]
         let _drain = self
             .logs
@@ -438,6 +489,10 @@ impl Analytics {
         let result = self.client.shutdown_blocking(timeout);
         #[cfg(feature = "logs")]
         if let Some(drain) = _drain {
+            drain.wait();
+        }
+        #[cfg(feature = "push")]
+        if let Some(drain) = push {
             drain.wait();
         }
         result

@@ -14,8 +14,9 @@ added by this adapter.
 
 `.posthog(...)` enables reactive flag updates and bounded quit cleanup by
 default. Lifecycle events, screen tracking, interaction collectors, deep links,
-panic reports, native crashes, replay, logs, surveys and Early Access each
-require explicit setup. [See the setup guide](../README.md#add-to-an-existing-app).
+push notifications, panic reports, native crashes, replay, logs, surveys and
+Early Access each require explicit setup.
+[See the setup guide](../README.md#add-to-an-existing-app).
 
 ## Events, identity and delivery
 
@@ -56,7 +57,8 @@ the saved choice and restores the configured default.
 | Dead clicks | 🟡 Rune · [Delayed UI response check](../README.md#dead-click-detection) on the main window only | ✅ [Page response detection](https://posthog.com/docs/product-analytics/autocapture) | ❌ No built-in dead-tap detector |
 | Heatmaps | 🟡 Rune · `rune_heatmap` points and a [local viewer](../README.md#heatmap-viewer) for live demo presses or imports, with window and control overlays | ✅ [Collection and web visualization](https://posthog.com/docs/toolbar/heatmaps) | ❌ No built-in heatmap collector |
 | Entry attribution | ✅ Rune · [Full link URL, optional referrer and first and latest UTM campaigns](../README.md#deep-link-attribution) | ✅ Page URL, referrer and campaign parameters | ✅ [Full link URL and optional referrer][ios-link] |
-| Push subscriptions and opens | ❌ No device registration or open tracking | ❌ No built-in web push integration | ✅ [APNs token registration and notification opens](https://posthog.com/docs/workflows/push/ios) |
+| Push subscriptions | 🟡 Rune · [Automatic iOS APNs or app-supplied APNs and FCM tokens](push.md#register-a-device). Desktop notification permission alone provides no token | ❌ No built-in web push registration | ✅ [Automatic APNs or manual FCM registration](https://posthog.com/docs/workflows/push/ios) |
+| Notification opens | ✅ Rune · [`rune-notify` clicks](push.md#track-opens), action buttons, workflow attribution and duplicate detection | ❌ No built-in push open tracking | ✅ [Automatic remote taps and manual opens](https://posthog.com/docs/workflows/push/ios) |
 
 **Choosing a Rune event.** Use [`observe_all_presses`](../src/element.rs)
 for pointer activity or `observe_presses` to specify keys. Only the heatmap

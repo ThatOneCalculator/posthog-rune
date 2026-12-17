@@ -14,8 +14,18 @@ files = {
     "Cargo.toml", "Cargo.lock", "README.md", "docs/feature-comparison.md",
     "crates/posthog-rune-crash/Cargo.toml", "scripts/symbols.py",
     "scripts/run-mac-tests.command", "scripts/make-mac-bundle.py", "docs/mac-testing.md",
+    "docs/push.md", "docs/heatmap.png", "examples/survey/surveys.json",
     ".github/workflows/native.yml",
 }
+# The notification tests use the desktop demo's loopback server, including
+# the assets it embeds at compile time.
+for directory, extensions in [
+    ("tools/heatmap", {".html", ".css", ".js"}),
+    ("src/surveys/assets", {".svg"}),
+]:
+    for path in (root / directory).iterdir():
+        if path.suffix in extensions:
+            files.add(path.relative_to(root).as_posix())
 for directory in ["src", "examples", "tests", "crates/posthog-rune-crash/src"]:
     for path in (root / directory).rglob("*.rs"):
         files.add(path.relative_to(root).as_posix())

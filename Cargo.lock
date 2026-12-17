@@ -1871,8 +1871,10 @@ dependencies = [
  "posthog-rune-crash",
  "reqwest",
  "rune",
+ "rune-dbus",
  "rune-kit",
  "rune-log",
+ "rune-notify",
  "serde",
  "serde_json",
  "sha2",
@@ -2495,6 +2497,19 @@ dependencies = [
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2#b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2"
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2#b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "rune-objc"

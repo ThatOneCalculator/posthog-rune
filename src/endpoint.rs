@@ -1,4 +1,4 @@
-//! Ingestion host and HTTP policy shared by public catalogs and the OTLP exporter.
+//! Ingestion host and HTTP policy shared by catalogs, push and the OTLP exporter.
 use crate::stateful::Config;
 use std::time::Duration;
 use url::Url;

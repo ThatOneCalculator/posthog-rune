@@ -1,4 +1,4 @@
-//! Per-project private JSON files for hashed, per-person UI state.
+//! Per-project private JSON files for local adapter state.
 use crate::stateful::{Config, Persistence};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};

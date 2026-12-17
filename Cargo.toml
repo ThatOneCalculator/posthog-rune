@@ -40,6 +40,7 @@ tls = ["posthog/tls", "reqwest?/rustls"]
 tls-no-provider = ["posthog/tls-no-provider", "reqwest?/rustls-no-provider"]
 session-replay = ["posthog/session-replay", "rune/media", "rune/cpu-boot", "dep:rune-log"]
 logs = ["dep:rune-log", "dep:reqwest"]
+push = ["dep:rune-notify", "dep:directories-next", "dep:reqwest", "dep:serde", "dep:sha2"]
 early-access = ["dep:data-url", "dep:directories-next", "dep:reqwest", "dep:serde", "dep:sha2", "rune/svg"]
 native-crashes = ["dep:posthog-rune-crash", "dep:chrono", "dep:directories-next", "dep:sha2"]
 surveys = [
@@ -62,6 +63,7 @@ reqwest = { version = "0.13", optional = true, default-features = false, feature
 rune = { git = "https://github.com/anomalyco/rune", rev = "b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2", default-features = false }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2", default-features = false, features = ["markdown"], optional = true }
 rune-log = { git = "https://github.com/anomalyco/rune", rev = "b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2", optional = true }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2", optional = true }
 serde = { version = "1", optional = true, features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.10", optional = true }
@@ -75,6 +77,9 @@ jpeg-decoder = { version = "0.3", default-features = false }
 rune = { git = "https://github.com/anomalyco/rune", rev = "b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2" }
 tempfile = "3"
 tiny_http = "0.12"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rune-dbus = { git = "https://github.com/anomalyco/rune", rev = "b7eaa69d5e9cb3f5074d32c1540acaaad6027ea2" }
 
 [target.'cfg(windows)'.dev-dependencies]
 libc = "0.2"

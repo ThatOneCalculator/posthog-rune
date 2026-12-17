@@ -359,19 +359,10 @@ impl Analytics {
             .map(|export| export.shared.state.lock().unwrap().stats)
             .unwrap_or_default()
     }
+}
 
-    /// Flush both the SDK and structured logs. The report covers the SDK.
-    /// Use [`Self::log_stats`] for the separate log delivery counters.
-    pub fn flush_blocking(&self) -> crate::stateful::DrainReport {
-        let drain = self
-            .logs
-            .as_ref()
-            .and_then(|s| s.export.as_ref())
-            .map(|export| export.flush(None));
-        let report = self.client.flush_blocking();
-        if let Some(drain) = drain {
-            drain.wait();
-        }
-        report
+impl Service {
+    pub(crate) fn begin_flush(&self) -> Option<Drain> {
+        self.export.as_ref().map(|export| export.flush(None))
     }
 }

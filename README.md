@@ -509,6 +509,34 @@ If you filter campaign data in `before_send`, check both initial and current
 fields, including their copies in the person properties. Dropping the link
 event prevents it from updating the stored campaign.
 
+## Push notifications
+
+Enable the `push` Cargo feature. To count notification clicks, add
+`.capture_push_notification_opened(true)` to the builder. This works with
+local desktop notifications even without a push provider.
+
+```rust
+use posthog_rune::{Analytics, PostHog, PostHogAppExt, rune_notify};
+use rune::App;
+
+fn instrument(app: App<Analytics>, token: &str) -> App<Analytics> {
+    app.posthog(PostHog::new(token).capture_push_notification_opened(true))
+}
+
+// For an app that already owns rune_notify::on_click, leave automatic
+// opens off and call this from the existing handler.
+fn opened(analytics: &Analytics, click: &rune_notify::Click) {
+    analytics.capture_push_notification_opened(click);
+}
+```
+
+For [PostHog Workflows](https://posthog.com/docs/workflows/push), add
+`.push_subscriptions(app_id)` and supply the APNs or Firebase device token,
+or use `.apns_subscriptions(bundle_id)` for automatic iOS registration.
+Desktop notification permission alone supplies no remote delivery token.
+See [push subscriptions and opens](docs/push.md) for permission changes,
+account switching, click routing and delivery checks.
+
 ## Logs
 
 | Destination | Cargo feature | Enable in the app |
@@ -943,6 +971,9 @@ disable its automatic option or register your combined handler afterward.
 | `SharedWindowSpec::track_screens()` | Shared window's `on_visibility`, `on_close` | Call `screen_visibility_changed(tx.window_key(), visible)` and `screen_window_closed(tx.window_key())` |
 | `dead_clicks(true)` | `on_ready` | Connect the timer to the main window via `watch_dead_clicks` |
 | `deep_link_attribution(true)` | `on_open_url` | Capture the campaign then call `PostHogState::on_open_url` |
+| `capture_push_notification_opened(true)` | Process-wide `rune_notify::on_click`, plus `on_open_url` on Windows | Capture opens and forward the click to `PostHogState::on_notification_click` |
+| `watch_push_permission(true)` with subscriptions | `on_focus`, plus process-wide `rune_notify::on_permission_change` on Linux | Check permission at startup and when focused. Shares the lifecycle hook when enabled |
+| `apns_subscriptions(bundle_id)` | Permission hooks above and `on_remote_notification_token` | Register iOS device tokens and forward results to `PostHogState::on_remote_notification_token` |
 | `track_lifecycle(true)` | `on_ready`, `on_focus`, `on_visibility`, `on_quit` | Opened, focused or blurred, foregrounded or backgrounded, quit |
 | `track_panics(true)` | `on_panic` | Enable Rune recovery and call `report_panic`. With `capture_stack_traces(true)`, also chain the process panic hook |
 | `shutdown_timeout(duration)` | `on_quit_cleanup` | Two seconds by default, zero skips registration |
@@ -982,7 +1013,8 @@ barrier at OS session end, so last-event delivery is best effort.
 ## Verify
 
 The integration tests drive Rune runtimes, bind ephemeral loopback ports and
-inspect the SDK's actual requests. Replay tests decode the delivered JPEG.
+inspect the SDK's actual requests. Linux push tests use `dbus-run-session` to
+isolate notifications. Replay tests decode the delivered JPEG.
 The native readback tests need a Rune GPU adapter. A software adapter such as
 Mesa llvmpipe works. On machines with no adapter, `RUNE_ALLOW_NO_GPU=1`
 allows Rune to skip those tests.

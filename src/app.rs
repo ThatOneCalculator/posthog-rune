@@ -21,8 +21,18 @@ pub trait PostHogState: 'static {
 
     /// Route the original, untrusted URL after optional campaign capture.
     /// Called even when opted out or parsing fails. Requires
-    /// [`PostHog::deep_link_attribution`] and the adapter's URL hook.
+    /// the adapter's URL hook. Windows notification activations are handled
+    /// separately when automatic opens are enabled.
     fn on_open_url(&mut self, _url: &str, _tx: &mut Tx) {}
+
+    /// Route the original notification click on the UI thread, even when
+    /// analytics opted out or skipped a duplicate. Requires automatic opens.
+    #[cfg(feature = "push")]
+    fn on_notification_click(&mut self, _click: rune_notify::Click, _tx: &mut Tx) {}
+
+    /// Receive Rune's original iOS APNs token result after automatic registration.
+    #[cfg(feature = "push")]
+    fn on_remote_notification_token(&mut self, _result: Result<Vec<u8>, String>, _tx: &mut Tx) {}
 }
 
 impl PostHogState for Analytics {
@@ -60,6 +70,8 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             .deep_links
             .then(|| options.attribution.install(&mut options.config));
         let timeout = options.config.shutdown_timeout;
+        #[cfg(feature = "push")]
+        let push = options.push.prepare(&options.config);
         #[cfg(feature = "early-access")]
         let early_access = options
             .early_access
@@ -85,6 +97,9 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
         );
         let client = Arc::new(Client::init_blocking(options.config));
         if client.is_disabled() {
+            #[cfg(feature = "push")]
+            return options.push.install(self);
+            #[cfg(not(feature = "push"))]
             return self;
         }
         #[cfg(feature = "surveys")]
@@ -95,6 +110,8 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
             options.errors.enable_panic_traces(!client.is_opt_out());
         }
         let analytics = Analytics {
+            #[cfg(feature = "push")]
+            push: crate::push::Push::connect(push, &client),
             #[cfg(any(feature = "logs", feature = "session-replay"))]
             logs: logs.map(|setup| setup.connect(&client, screens.as_ref())),
             client,
@@ -112,7 +129,23 @@ impl<S: PostHogState> PostHogAppExt for App<S> {
         #[cfg(feature = "native-crashes")]
         analytics.start_native();
         let installed = analytics.clone();
-        self.handle().update(move |s, _| *s.analytics() = installed);
+        self.handle().update(move |s, _| {
+            let analytics = s.analytics();
+            *analytics = installed;
+            #[cfg(feature = "push")]
+            analytics.push.start_watching();
+        });
+        #[cfg(feature = "push")]
+        {
+            self = options.push.install(self);
+            if !options.lifecycle && analytics.push.watches_permission() {
+                self = self.on_focus(|s, focused, _| {
+                    if focused {
+                        s.analytics().push.focused();
+                    }
+                });
+            }
+        }
 
         let tracking = analytics.screens.is_some();
         if tracking {
@@ -204,6 +237,10 @@ impl Analytics {
 
     /// Record a focus transition without treating loss of focus as invisibility.
     pub fn focus_changed(&self, focused: bool) {
+        #[cfg(feature = "push")]
+        if focused {
+            self.push.focused();
+        }
         if !focused {
             self.clear_presses();
         }
