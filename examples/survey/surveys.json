@@ -144,6 +144,7 @@
     {
       "id": "flow", "name": "Multi-step survey", "type": "api", "schedule": "always", "current_iteration": 0,
       "appearance": {
+        "fontFamily": "Courier New",
         "displayThankYouMessage": true,
         "thankYouMessageHeader": "Thank you for your feedback!",
         "disableAutofocus": true,
@@ -175,6 +176,7 @@
     {
       "id": "link", "name": "Link · dark theme", "type": "api", "schedule": "always", "current_iteration": 0,
       "appearance": {
+        "fontFamily": "Times New Roman",
         "displayThankYouMessage": true,
         "thankYouMessageHeader": "Thank you for your feedback!",
         "backgroundColor": "#15161a",

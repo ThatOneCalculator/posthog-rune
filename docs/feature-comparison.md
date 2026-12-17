@@ -147,7 +147,7 @@ adds severity and message text to replay. Screen masks do not redact logs.
 | [Survey targeting and triggers][survey-features] | 🟡 Rune · Call `show_survey` explicitly. [Flags, variants, wait periods and OS targeting via `desktop_os`](surveys.md#questions-and-targeting) | ✅ Flags, events, property filters, actions, URLs and device types | ✅ Flags, events, property filters and device types |
 | [Shuffle survey questions and choices][survey-features] | ✅ Rune · Both. Branching or partial responses preserve question order | ✅ Questions and choices | 🟡 Choices only |
 | [Feedback button surveys][survey-features] | ❌ No built-in feedback tab | ✅ Persistent feedback tab | ❌ No built-in feedback tab |
-| [Survey font selection][survey-features] | ❌ Uses the app’s sans-serif font | ✅ Configurable font | ✅ Configurable since 4.0.6 |
+| [Survey font selection][survey-features] | ✅ Rune · [Dashboard font or CSS family list](surveys.md#survey-fonts) with app fallback | ✅ Configurable font | ✅ Configurable since 4.0.6 |
 | [Support](https://posthog.com/docs/support) conversations and tickets | ❌ No built-in messaging or ticket history | ✅ [`posthog.conversations`](https://posthog.com/docs/support/javascript-api) sends messages, reads threads and lists tickets | ❌ No native conversations API |
 | Support chat widget | ❌ No native chat panel or unread indicator | ✅ [Launcher, chat panel and theming](https://posthog.com/docs/support/widget) | ❌ No native widget |
 | Web Vitals | 📱 Browser metrics | ✅ [`capture_performance.web_vitals`][js-config] | 📱 Browser metrics |

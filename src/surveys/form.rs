@@ -1,4 +1,5 @@
 use super::definition::{Kind, Question, Survey};
+use super::style::Style;
 use super::{Delivery, Service, SurveyStatus};
 use crate::Analytics;
 use crate::stateful::{Capture, Client, PersonProfiles};
@@ -98,6 +99,7 @@ pub(super) struct Form {
     pub ticket: Uuid,
     pub person: String,
     pub survey: Survey,
+    pub style: Style,
     pub page: Page,
     pub images: super::images::Images,
     pub draft: Draft,
@@ -119,6 +121,7 @@ impl Form {
         Self {
             ticket,
             person,
+            style: Style::new(&survey.appearance),
             survey,
             page,
             images: Default::default(),

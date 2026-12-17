@@ -7,8 +7,8 @@ use super::form::{Action, Form, Key, Page};
 use super::style::{Style, label};
 use crate::{PostHogElExt, PostHogState};
 use rune::{
-    Align, Color, Cursor, Cx, El, Icon, InputBudget, ScrollSpec, TextStyle, Tx, col, el, icon, row,
-    text, text_input,
+    Align, Color, Cursor, Cx, El, Icon, InputBudget, ScrollSpec, Tx, col, el, icon, row, text,
+    text_input,
 };
 use serde_json::Value;
 
@@ -22,10 +22,12 @@ macro_rules! asset {
     }};
 }
 
-fn line(s: &str, size: f32, weight: f32, height: f32, color: Color) -> El {
-    text(s.to_owned())
-        .font(TextStyle::new(size, weight).lh(height))
-        .color(color)
+impl Style {
+    fn line(&self, s: &str, size: f32, weight: f32, height: f32, color: Color) -> El {
+        text(s.to_owned())
+            .font(self.font(size, weight, height))
+            .color(color)
+    }
 }
 
 fn control<S: PostHogState>(key: Key, action: Action) -> impl Fn(&mut S, &mut Tx) {
@@ -34,7 +36,7 @@ fn control<S: PostHogState>(key: Key, action: Action) -> impl Fn(&mut S, &mut Tx
 
 pub(super) fn render<S: PostHogState>(cx: &Cx<S>, form: &Form) -> El {
     let a = &form.survey.appearance;
-    let style = Style::new(a);
+    let style = &form.style;
     let (w, h) = cx.window_size();
     let width = style.width.min((0.85 * w).max(300.)).min((w - 40.).max(1.));
     let inset = 30f32.min(((w - width) / 2.).max(0.));
@@ -71,7 +73,7 @@ pub(super) fn render<S: PostHogState>(cx: &Cx<S>, form: &Form) -> El {
 
 struct Card<'a> {
     form: &'a Form,
-    style: Style,
+    style: &'a Style,
     a: &'a Value,
     key: Key,
     content_width: f32,
@@ -91,7 +93,7 @@ impl Card<'_> {
     }
 
     fn render<S: PostHogState>(&self, width: f32, max_h: f32, docked: bool) -> El {
-        let c = &self.style;
+        let c = self.style;
         let r = c.radius;
         let [top, right, bottom, left] = c.padding;
         let mut body = col()
@@ -119,7 +121,7 @@ impl Card<'_> {
                 let mut heading_box = col().w_full().gap(8.);
                 if !heading.is_empty() {
                     heading_box = heading_box.child(
-                        line(heading, 18.72, 700., 22., c.text)
+                        c.line(heading, 18.72, 700., 22., c.text)
                             .wrap()
                             .w_full()
                             .align(Align::Center),
@@ -168,11 +170,11 @@ impl Card<'_> {
     }
 
     fn question<S: PostHogState>(&self, q: &Question) -> El {
-        let c = &self.style;
+        let c = self.style;
         let mut header = col()
             .w_full()
             .gap(4.)
-            .child(line(&q.question, 14., 500., 16., c.text).wrap().w_full());
+            .child(c.line(&q.question, 14., 500., 16., c.text).wrap().w_full());
         if let Some(d) = self.description::<S>(false) {
             header = header.child(d);
         }
@@ -228,7 +230,11 @@ impl Card<'_> {
             (n, None) => format!("Enter at least {n} characters"),
             (a, Some(b)) => format!("Enter {a}-{b} characters"),
         };
-        question.child(line(&hint, 12., 400., 14., c.text.alpha(0.7)).pt(4.).wrap())
+        question.child(
+            c.line(&hint, 12., 400., 14., c.text.alpha(0.7))
+                .pt(4.)
+                .wrap(),
+        )
     }
 
     fn ratings<S: PostHogState>(
@@ -238,7 +244,7 @@ impl Card<'_> {
         low: Option<&str>,
         high: Option<&str>,
     ) -> El {
-        let c = &self.style;
+        let c = self.style;
         let mut options = row().w_full().role("radiogroup");
         if emoji {
             options = if scale == 2 {
@@ -287,7 +293,7 @@ impl Card<'_> {
                     .h_full()
                     .corners([l, r, r, l])
                     .fill(bg)
-                    .child(line(&value.to_string(), 13.333, 700., 15., fg));
+                    .child(c.line(&value.to_string(), 13.333, 700., 15., fg));
                 if !on {
                     option = option.hover_fill(c.rating.mix(c.selected, 0.14));
                 }
@@ -309,12 +315,12 @@ impl Card<'_> {
                     .w_full()
                     .justify_between()
                     .child(
-                        line(low.unwrap_or(""), 11., 400., 12., ink)
+                        c.line(low.unwrap_or(""), 11., 400., 12., ink)
                             .max_w(self.content_width * 0.5)
                             .wrap(),
                     )
                     .child(
-                        line(high.unwrap_or(""), 11., 400., 12., ink)
+                        c.line(high.unwrap_or(""), 11., 400., 12., ink)
                             .max_w(self.content_width * 0.5)
                             .wrap()
                             .align(Align::End),
@@ -331,7 +337,7 @@ impl Card<'_> {
         open: bool,
         single: bool,
     ) -> El {
-        let c = &self.style;
+        let c = self.style;
         let mut list = col()
             .w_full()
             .py(1.)
@@ -381,7 +387,7 @@ impl Card<'_> {
                 .on_press(control::<S>(self.key, Action::Choose(i)))
                 .child(
                     row().w_full().gap(8.).items_center().child(mark).child(
-                        line(
+                        c.line(
                             &title,
                             13.,
                             if checked { 700. } else { 400. },
@@ -402,7 +408,7 @@ impl Card<'_> {
     }
 
     fn input<S: PostHogState>(&self, title: &str, placeholder: &str, other: bool) -> El {
-        let c = &self.style;
+        let c = self.style;
         let key = self.key;
         // The JS SDK uses the browser's input font above 768 CSS pixels
         // and switches to 1rem on narrower screens.
@@ -411,7 +417,7 @@ impl Card<'_> {
         } else {
             (13.333, 15.)
         };
-        let input = text_input(&self.form.draft.edit, TextStyle::new(size, 400.).lh(height))
+        let input = text_input(&self.form.draft.edit, c.font(size, 400., height))
             .key("ph-survey-input")
             .label(title.to_owned())
             .w_full()
@@ -453,7 +459,7 @@ impl Card<'_> {
     }
 
     fn footer<S: PostHogState>(&self, q: Option<&Question>) -> El {
-        let c = &self.style;
+        let c = self.style;
         let a = self.a;
         let mut footer = col().w_full().gap(8.);
         let (title, action) = match self.form.page {
@@ -484,7 +490,7 @@ impl Card<'_> {
                     .radius(6.)
                     .hover_scale(1.02)
                     .press_scale(0.98)
-                    .child(line(back_title, 13.333, 600., 15., c.text))
+                    .child(c.line(back_title, 13.333, 600., 15., c.text))
                     .on_press(control::<S>(self.key, Action::Back)),
             );
         }
@@ -500,7 +506,7 @@ impl Card<'_> {
                 .fill(c.submit)
                 .shadow(2., 0., rune::color::hex("#0000000b").unwrap())
                 .child(
-                    line(title, 13.333, 700., 15., c.submit_text)
+                    c.line(title, 13.333, 700., 15., c.submit_text)
                         .wrap()
                         .align(Align::Center),
                 );
@@ -528,7 +534,7 @@ impl Card<'_> {
                     .w_full()
                     .h(24.)
                     .child(
-                        line(skip, 14., 400., 16., c.text)
+                        c.line(skip, 14., 400., 16., c.text)
                             .border_sides([0., 0., 1., 0.], c.text)
                             .opacity(0.7),
                     )
@@ -555,7 +561,10 @@ impl Card<'_> {
                     .gap(4.)
                     .center()
                     .hover_group()
-                    .child(line("Survey by", 11., 500., 12., c.text).group_opacity(0.6, 1.))
+                    .child(
+                        c.line("Survey by", 11., 500., 12., c.text)
+                            .group_opacity(0.6, 1.),
+                    )
                     .child(el().size(80., 14.).child(logo).group_opacity(0.6, 1.))
                     .on_press(|_: &mut S, tx: &mut rune::Tx| {
                         let _ = tx.open_url("https://posthog.com/surveys?utm_source=survey-footer");

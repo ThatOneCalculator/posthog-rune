@@ -1,8 +1,9 @@
 //! The browser SDK's defaultSurveyAppearance and getContrastingTextColor.
-use rune::{Color, color};
+use rune::{Color, Family, TextStyle, color};
 use serde_json::Value;
 
 pub(super) struct Style {
+    family: Family,
     pub bg: Color,
     pub text: Color,
     pub subtle: Color,
@@ -19,6 +20,61 @@ pub(super) struct Style {
     pub width: f32,
     pub padding: [f32; 4],
     pub disabled: f32,
+}
+
+fn font_family(value: &Value) -> Family {
+    let mut name = value.as_str().unwrap_or_default().trim();
+    // Rune treats a single name literally and parses comma-separated CSS
+    // lists itself. Keep quotes around list entries (including embedded commas).
+    if !name.contains(',') {
+        for quote in ['\'', '"'] {
+            if let Some(inner) = name.strip_prefix(quote).and_then(|s| s.strip_suffix(quote)) {
+                name = inner.trim();
+                break;
+            }
+        }
+    }
+    if name.is_empty()
+        || name.eq_ignore_ascii_case("inherit")
+        || name.eq_ignore_ascii_case("sans-serif")
+    {
+        return Family::Sans;
+    }
+    if name.eq_ignore_ascii_case("system-ui") {
+        return match std::env::consts::OS {
+            "macos" | "ios" => Family::Named(r#"System Font, ".SF NS", ".SF UI", Helvetica Neue"#),
+            "windows" => Family::Named("Segoe UI"),
+            "android" => Family::Named("Roboto"),
+            "linux" => Family::Named("Adwaita Sans, Cantarell, Ubuntu, Noto Sans, DejaVu Sans"),
+            _ => Family::Sans,
+        };
+    }
+    if name.eq_ignore_ascii_case("serif") {
+        return Family::Named("Times New Roman, Liberation Serif, Noto Serif, DejaVu Serif");
+    }
+    if name.eq_ignore_ascii_case("monospace") {
+        return Family::Mono;
+    }
+    if name.eq_ignore_ascii_case("ui-monospace") {
+        return Family::SystemMono;
+    }
+    // Rune looks up exact family names on Linux. Keep the dashboard's
+    // selection first, then try common substitutes for the standalone names.
+    #[cfg(target_os = "linux")]
+    for (picker, stack) in [
+        ("Arial", "Arial, Liberation Sans"),
+        ("Helvetica", "Helvetica, Nimbus Sans, Liberation Sans"),
+        ("Times New Roman", "Times New Roman, Liberation Serif"),
+        ("Georgia", "Georgia, Noto Serif, DejaVu Serif"),
+        ("Courier New", "Courier New, Liberation Mono, ui-monospace"),
+    ] {
+        if name.eq_ignore_ascii_case(picker) {
+            return Family::Named(stack);
+        }
+    }
+    // Rune's bounded typography pool owns the name for TextStyle. Missing
+    // installed or bundled faces fall back to the app's sans slot.
+    Family::intern(name)
 }
 
 pub(super) fn label<'a>(v: &'a Value, default: &'a str) -> &'a str {
@@ -97,6 +153,10 @@ fn contrast(c: Color) -> Color {
 }
 
 impl Style {
+    pub fn font(&self, size: f32, weight: f32, height: f32) -> TextStyle {
+        TextStyle::new(size, weight).lh(height).family(self.family)
+    }
+
     pub fn new(a: &Value) -> Self {
         let get = |key: &str, default| {
             color_value(&a[key]).unwrap_or_else(|| color::hex(default).unwrap())
@@ -115,6 +175,7 @@ impl Style {
             });
         let selected = get("ratingButtonActiveColor", "#000");
         Self {
+            family: font_family(&a["fontFamily"]),
             bg,
             text: color_value(&a["textColor"]).unwrap_or_else(|| contrast(bg)),
             subtle: get("textSubtleColor", "#939393"),
@@ -133,5 +194,33 @@ impl Style {
             padding: padding(&a["boxPadding"]).unwrap_or([20., 24., 20., 24.]),
             disabled: number(&a["disabledButtonOpacity"], 0.6).clamp(0., 1.),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn survey_fonts_inherit_or_resolve_quoted_names_and_css_lists() {
+        for v in [
+            Value::Null,
+            json!(42),
+            json!("  "),
+            json!("''"),
+            json!(" INHERIT "),
+        ] {
+            assert_eq!(font_family(&v), Family::Sans);
+        }
+        for name in ["Trebuchet MS", "'Trebuchet MS'", "  \" Trebuchet MS \"  "] {
+            assert_eq!(font_family(&json!(name)), Family::Named("Trebuchet MS"));
+        }
+        let stack = r#""Display, Text", 'Some Family', sans-serif"#;
+        assert_eq!(font_family(&json!(stack)), Family::Named(stack));
+        assert_eq!(font_family(&json!("monospace")), Family::Mono);
+        assert_eq!(font_family(&json!("ui-monospace")), Family::SystemMono);
+        let oversized = "x".repeat(rune::tok::MAX_INTERNED_BYTES + 1);
+        assert_eq!(font_family(&json!(oversized)), Family::Sans);
     }
 }

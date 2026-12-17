@@ -10,7 +10,7 @@ impl Card<'_> {
     pub(super) fn description<S: PostHogState>(&self, center: bool) -> Option<El> {
         let ink = self.style.text.alpha(0.8);
         let size = if center { 14. } else { 13. };
-        let font = TextStyle::new(size, 400.).lh(size + 2.);
+        let font = self.style.font(size, 400., size + 2.);
         let mut blocks = self
             .form
             .description()
@@ -19,7 +19,7 @@ impl Card<'_> {
             .enumerate()
             .filter_map(|(i, block)| {
                 let node = match block {
-                    Block::Text(line) => render_line::<S>(line, size, ink, center),
+                    Block::Text(line) => render_line::<S>(line, font, ink, center),
                     Block::Rule => el().w_full().h(1.).fill(self.style.border),
                     Block::Image(p) => {
                         let result = self.form.images.get(&p.src)?;
@@ -87,8 +87,7 @@ impl Picture {
     }
 }
 
-fn render_line<S: PostHogState>(line: &Line, size: f32, ink: Color, center: bool) -> El {
-    let font = TextStyle::new(size, 400.).lh(size + 2.);
+fn render_line<S: PostHogState>(line: &Line, font: TextStyle, ink: Color, center: bool) -> El {
     if let Some(source) = structural_markdown(line) {
         let style = MarkdownStyle::neutral(ink.r > 0.5)
             .text(ink)
@@ -116,8 +115,13 @@ fn render_line<S: PostHogState>(line: &Line, size: f32, ink: Color, center: bool
         _ => String::new(),
     };
     let font = if let Kind::Heading(level) = line.kind {
-        let size = size * [2., 1.5, 1.17, 1., 0.83, 0.67][usize::from(level - 1)];
-        TextStyle::new(size, 700.).lh(size * 1.2)
+        let size = font.size * [2., 1.5, 1.17, 1., 0.83, 0.67][usize::from(level - 1)];
+        TextStyle {
+            size,
+            weight: 700.,
+            line_height: size * 1.2,
+            ..font
+        }
     } else {
         font
     };

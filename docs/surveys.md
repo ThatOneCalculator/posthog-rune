@@ -103,7 +103,27 @@ Use the API surface for explicit app triggers. Web popovers, feedback tabs
 and URL, DOM, device and event conditions are unsupported.
 The host honors card position, pixel padding and width, corner radius,
 colors, action labels, branding, popup delay and automatic thank-you dismissal.
-It uses the app's sans-serif font and the survey's base language.
+It uses the survey's base language.
+
+## Survey fonts
+
+Choose **Font family** in PostHog's survey appearance settings. The native
+card reads `appearance.fontFamily` automatically. The selection applies to
+questions, descriptions, answers, inputs, buttons, and the intro and
+thank-you screens. Code keeps its monospace styling. The rest of the app
+keeps its own fonts.
+
+- `inherit` or an empty setting uses the app's sans-serif family.
+- `system-ui` tries platform UI fonts. On Linux, standalone picker names
+  like `Courier New` also try common substitutes such as Liberation Mono.
+- A named family or CSS list such as `"Georgia", "Noto Serif", serif` uses
+  Rune's text engine and `rune-font`. Rune checks registered and installed
+  families in order and falls back to the app's sans-serif family. To ship
+  a specific face, include it in `AppSpec::fonts`. The adapter downloads
+  no fonts.
+
+In the [local gallery](../examples/survey/surveys.json), **Multi-step survey**
+uses Courier New and **Link · dark theme** uses Times New Roman.
 
 ## Rich descriptions and images
 

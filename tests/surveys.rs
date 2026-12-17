@@ -92,6 +92,78 @@ fn rect(rt: &Runtime<Analytics>, key: &str) -> [f32; 4] {
 }
 
 #[test]
+fn survey_font_is_scoped_to_the_card_and_reaches_rich_text_and_fields() {
+    // Compare the actual shaped faces with native reference labels. This also
+    // works on CI machines with only the bundled font available.
+    const STACK: &str =
+        r#""Missing Survey Face", "Courier New", "Liberation Mono", Menlo, "DejaVu Sans Mono""#;
+    fn references(analytics: &Analytics, cx: &mut Cx<Analytics>) -> El {
+        col()
+            .w_full()
+            .h_full()
+            .child(rune::text("Host").key("host"))
+            .child(
+                rune::text("Reference")
+                    .key("reference")
+                    .font(rune::TextStyle::new(14., 500.).family(rune::Family::Named(STACK))),
+            )
+            .with_surveys(cx, analytics)
+    }
+    let mut s = survey();
+    s["appearance"]["fontFamily"] = STACK.into();
+    s["appearance"]["displayIntroScreen"] = true.into();
+    s["appearance"]["introScreenHeader"] = "Start here".into();
+    s["questions"] = json!([{
+        "id":"feedback","type":"open","question":"Any thoughts?",
+        "description":"<h3>Heading</h3><b>Rich text</b>","descriptionContentType":"html",
+        "placeholder":"Type here"
+    }]);
+    let project = project(s);
+    let spec = AppSpec::new("Survey fonts", SIZE, Analytics::default, references);
+    let mut rt = App::new(spec)
+        .posthog(project.options().surveys(true))
+        .headless_runtime_with_on_ready(SIZE, Env::default());
+    rt.frame(0.);
+    let family =
+        |rt: &Runtime<Analytics>, key: &str| element(rt, key).text_style.unwrap().family.unwrap();
+    let host = family(&rt, "host");
+    let reference = family(&rt, "reference");
+    let check = |rt: &Runtime<Analytics>, labels: &[&str]| {
+        let nodes = rt.elements();
+        for label in labels {
+            let node = nodes
+                .iter()
+                .find(|n| n.text.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("missing label {label}"));
+            assert_eq!(
+                node.text_style.as_ref().unwrap().family.as_ref(),
+                Some(&reference),
+                "{label}"
+            );
+        }
+        assert_eq!(family(rt, "host"), host);
+    };
+    request(&mut rt, SurveyStatus::Visible);
+    check(&rt, &["Start here", "Get started"]);
+    rt.click("ph-survey-submit");
+    check(
+        &rt,
+        &[
+            "Any thoughts?",
+            "Heading",
+            "Rich text",
+            "Submit",
+            "Survey by",
+        ],
+    );
+    assert_eq!(family(&rt, "ph-survey-input"), reference);
+    rt.click("ph-survey-input");
+    rt.paste("OK");
+    rt.click("ph-survey-submit");
+    check(&rt, &["Thank you for your feedback!", "Close"]);
+}
+
+#[test]
 fn rating_renders_once_and_sends_a_native_posthog_response() {
     let project = project(survey());
     let mut rt = runtime(
