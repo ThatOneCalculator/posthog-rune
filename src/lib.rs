@@ -31,6 +31,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod ai;
 mod app;
 mod attribution;
 #[cfg(feature = "early-access")]

@@ -259,6 +259,53 @@ fn consent_and_identity_survive_restarting_the_app() {
 }
 
 #[test]
+fn ai_trace_helpers_match_posthog_js_and_use_the_normal_event_pipeline() {
+    let project = Project::new();
+    let rt = desktop(project.options().configure(|c| {
+        c.before_send(|e| {
+            (e.properties().get("$ai_metric_name") != Some(&json!("hidden"))).then_some(e)
+        });
+    }));
+    let a = &rt.state.analytics;
+    assert!(matches!(
+        a.capture_trace_feedback(42, "Clear explanation"),
+        CaptureOutcome::Accepted { .. }
+    ));
+    a.capture_trace_metric(42, "helpful", true);
+    a.capture_trace_metric("trace-2", "score", 0.75);
+    a.capture_trace_metric("trace-2", "category", "precise");
+    assert_eq!(
+        a.capture_trace_metric(42, "hidden", false),
+        CaptureOutcome::Dropped
+    );
+    a.opt_out();
+    assert_eq!(
+        a.capture_trace_feedback("trace-2", "private"),
+        CaptureOutcome::OptedOut
+    );
+    a.flush_blocking();
+    let events = project.events();
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[0]["event"], "$ai_feedback");
+    let first = &events[0]["properties"];
+    assert_eq!(first["$ai_feedback_text"], "Clear explanation");
+    assert_eq!(first["$ai_trace_id"], "42");
+    assert!(events[0]["session_id"].is_string());
+    for (event, (id, name, value)) in events[1..].iter().zip([
+        ("42", "helpful", "true"),
+        ("trace-2", "score", "0.75"),
+        ("trace-2", "category", "precise"),
+    ]) {
+        assert_eq!(event["event"], "$ai_metric");
+        let props = &event["properties"];
+        assert_eq!(props["$ai_trace_id"], id);
+        assert_eq!(props["$ai_metric_name"], name);
+        assert_eq!(props["$ai_metric_value"], value);
+        assert_eq!(event["session_id"], events[0]["session_id"]);
+    }
+}
+
+#[test]
 fn recovered_panic_omits_the_payload() {
     let project = Project::new();
     let mut rt = desktop(project.options().track_panics(true));

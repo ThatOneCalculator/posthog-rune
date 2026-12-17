@@ -159,6 +159,24 @@ fn signed_in(analytics: &Analytics, user_id: &str) {
   `Persistence::Directory` for independent apps sharing a token, and
   `Persistence::Memory` for ephemeral storage.
 
+### AI trace feedback and metrics
+
+Use the same `$ai_trace_id` as the generation you're evaluating. The SDK
+attaches the current person and session to both events.
+
+```rust
+use posthog_rune::Analytics;
+
+fn rated(analytics: &Analytics, trace_id: &str, feedback: &str, helpful: bool) {
+    analytics.capture_trace_feedback(trace_id, feedback);
+    analytics.capture_trace_metric(trace_id, "helpful", helpful);
+}
+```
+
+Like posthog-js, these helpers send `$ai_feedback` and `$ai_metric` through
+the regular analytics queue. Trace IDs and metric values are sent as strings.
+Use `before_send` to filter free-form feedback in `$ai_feedback_text`.
+
 ## Automatic screen tracking
 
 Give the adapter a function that reads your app's current route. The

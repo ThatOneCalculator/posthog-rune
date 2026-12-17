@@ -132,7 +132,7 @@ capturing a real desktop.
 | Trace and span IDs on logs | ✅ Rune · [OTLP trace ID, span ID and flags](logs.md#trace-context) on `LogRecord` | ✅ [`trace_id`, `span_id` and `trace_flags`][js-log-fields] | ✅ [`traceId`, `spanId` and `traceFlags`][ios] |
 | Automatic tracing headers | ❌ No outgoing HTTP header injection | ✅ [Configured hosts](https://posthog.com/docs/libraries/js/config) receive person, session and window IDs | ✅ [Matching `URLSession` hosts][ios-headers] receive person and session IDs |
 | Dedicated AI event queue | ❌ No separate queue for AI events | ❌ No dedicated AI queue | ✅ [`captureAi`][ios] uses a separate disk queue |
-| LLM trace feedback and metrics | ❌ No dedicated helper methods | ✅ [`captureTraceFeedback` and `captureTraceMetric`][js-trace] | ❌ No dedicated helper methods |
+| LLM trace feedback and metrics | ✅ Rune · [`capture_trace_feedback` and `capture_trace_metric`](../README.md#ai-trace-feedback-and-metrics) | ✅ [`captureTraceFeedback` and `captureTraceMetric`][js-trace] | ❌ No dedicated helper methods |
 
 **Logs in Rune.** The `logs` and `session-replay` features are independent.
 `.logs(true)` sends structured records to PostHog Logs. `.capture_console(true)`

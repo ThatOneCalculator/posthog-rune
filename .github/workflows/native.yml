@@ -48,8 +48,8 @@ jobs:
           cargo check --locked --lib --no-default-features --features session-replay
           cargo check --locked --lib --no-default-features --features logs
           cargo check --locked --lib --no-default-features --features push
-      - name: Test navigation, engagement, clicks, heatmaps, push and logs
-        run: cargo test --locked --all-features --test navigation --test collectors --test surveys --test early_access --test push --test logs --test log_conflict
+      - name: Test desktop analytics, navigation, engagement, clicks, heatmaps, push and logs
+        run: cargo test --locked --all-features --test desktop --test navigation --test collectors --test surveys --test early_access --test push --test logs --test log_conflict
       - name: Test exception capture and crash recovery
         shell: bash
         run: |
