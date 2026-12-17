@@ -82,6 +82,8 @@ pub(crate) struct Settings {
     structured: bool,
     #[cfg(feature = "logs")]
     service_name: String,
+    #[cfg(feature = "logs")]
+    rate_limit: export::RateLimit,
     #[cfg(feature = "session-replay")]
     registration: console::Registration,
 }
@@ -99,6 +101,17 @@ impl<S> PostHog<S> {
     #[cfg(feature = "logs")]
     pub fn log_service_name(mut self, name: impl Into<String>) -> Self {
         self.options.logs.service_name = name.into();
+        self
+    }
+
+    /// Limit structured logs per client. Defaults to 500 records per 10 seconds.
+    /// The first admitted record starts a fixed window. Excess records are
+    /// dropped until the window ends, even if the queue is flushed sooner.
+    /// A zero maximum or zero duration disables this limit. Replay console
+    /// messages are independent. See [`LogStats::rate_limited`].
+    #[cfg(feature = "logs")]
+    pub fn log_rate_limit(mut self, max_logs: usize, window: Duration) -> Self {
+        self.options.logs.rate_limit = export::RateLimit::new(max_logs, window);
         self
     }
 
@@ -131,6 +144,8 @@ impl Settings {
             structured: false,
             #[cfg(feature = "logs")]
             service_name: env!("CARGO_PKG_NAME").to_owned(),
+            #[cfg(feature = "logs")]
+            rate_limit: export::RateLimit::new(500, Duration::from_secs(10)),
             #[cfg(feature = "session-replay")]
             registration: console::Registration::prepare(_config),
         }
@@ -156,7 +171,8 @@ impl Settings {
             #[cfg(feature = "session-replay")]
             console: console.then(|| self.registration.install()),
             #[cfg(feature = "logs")]
-            export: structured.then(|| export::Options::new(_config, self.service_name)),
+            export: structured
+                .then(|| export::Options::new(_config, self.service_name, self.rate_limit)),
         })
     }
 }

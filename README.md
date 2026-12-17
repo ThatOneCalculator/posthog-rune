@@ -560,9 +560,11 @@ fn saved(analytics: &Analytics, bytes: u64) {
 
 For Rune macros, call `analytics.install_rune_logger()` once after setup.
 If the app already has a logger, forward records to `analytics.rune_logger()`.
-Use `.before_log(...)` to filter both paths. Replay masks only protect pixels
-and input data. See [logging setup, privacy and delivery](docs/logs.md) for
-an example with both destinations and a filter.
+Use `.before_log(...)` to filter both paths. Structured logs default to
+[500 records per 10 seconds per client](docs/logs.md#log-rate-limits).
+Replay console messages are independent of that limit. Replay masks only
+protect pixels and input data. See [logging setup, privacy and delivery](docs/logs.md)
+for an example with both destinations and a filter.
 
 ## Error tracking
 

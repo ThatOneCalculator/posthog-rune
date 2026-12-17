@@ -40,6 +40,38 @@ fn options(project: &Project) -> PostHog {
         .session_replay(Replay::new("demo", (32, 16)).capture_console(true))
 }
 
+#[cfg(feature = "logs")]
+#[test]
+fn rate_limited_structured_log_still_reaches_the_replay_console() {
+    let project = Project::new();
+    let rt = desktop(
+        options(&project)
+            .logs(true)
+            .log_rate_limit(1, Duration::from_secs(60)),
+    );
+    let a = &rt.state;
+    wait_until(|| a.session_replay().is_active());
+    assert_eq!(
+        a.capture_log(info("both")),
+        LogOutcome {
+            structured: true,
+            console: true
+        }
+    );
+    assert_eq!(
+        a.capture_log(info("replay only")),
+        LogOutcome {
+            structured: false,
+            console: true
+        }
+    );
+    let messages = submit(a, &project);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1]["payload"], "replay only");
+    assert_eq!(records(&project).len(), 1);
+    assert_eq!(a.log_stats().rate_limited, 1);
+}
+
 #[test]
 fn replay_alone_has_no_console_and_structured_fields_never_enter_snapshots() {
     let project = Project::new();

@@ -18,9 +18,51 @@ pub struct LogStats {
     pub sent: u64,
     /// Admitted records discarded or rejected during delivery.
     pub failed: u64,
-    /// Records rejected before admission because of size, capacity or an
-    /// unavailable transport. Filtered and opted-out calls are excluded.
+    /// Records rejected before admission because of rate, size, capacity or
+    /// an unavailable transport. Filtered and opted-out calls are excluded.
     pub dropped: u64,
+    /// Subset of [`Self::dropped`] rejected by the structured log rate limit.
+    pub rate_limited: u64,
+}
+
+/// Owned by the queue so all producers spend the same allowance. Rolling
+/// the window on admission needs neither a timer nor a wall clock.
+#[derive(Default)]
+pub(super) struct RateLimit {
+    max_logs: usize,
+    window: Duration,
+    start: Option<Instant>,
+    used: usize,
+}
+
+impl RateLimit {
+    pub(super) fn new(max_logs: usize, window: Duration) -> Self {
+        Self {
+            max_logs,
+            window,
+            ..Self::default()
+        }
+    }
+
+    fn in_window(&self, now: Instant) -> bool {
+        self.start
+            .is_some_and(|at| now.duration_since(at) < self.window)
+    }
+
+    fn exhausted(&self, now: Instant) -> bool {
+        self.used >= self.max_logs && self.in_window(now)
+    }
+
+    fn record(&mut self, now: Instant) {
+        if self.max_logs == 0 || self.window.is_zero() {
+            return;
+        }
+        if !self.in_window(now) {
+            self.start = Some(now);
+            self.used = 0;
+        }
+        self.used += 1;
+    }
 }
 
 pub(super) struct Options {
@@ -29,10 +71,11 @@ pub(super) struct Options {
     batch: usize,
     interval: Duration,
     timeout: Duration,
+    rate_limit: RateLimit,
 }
 
 impl Options {
-    pub(super) fn new(config: &Config, name: String) -> Self {
+    pub(super) fn new(config: &Config, name: String, rate_limit: RateLimit) -> Self {
         let capacity = config.max_queue_size.clamp(1, 4096);
         Self {
             destination: otlp::Destination::new(config, name),
@@ -44,11 +87,18 @@ impl Options {
                 .flush_interval
                 .clamp(Duration::from_millis(1), Duration::from_secs(3600)),
             timeout: config.shutdown_timeout.min(Duration::from_secs(60)),
+            rate_limit,
         }
     }
 
     pub(super) fn start(self, tracker: Option<&Arc<screens::Tracker>>) -> Exporter {
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                rate_limit: self.rate_limit,
+                ..State::default()
+            }),
+            changed: Condvar::new(),
+        });
         let worker = shared.clone();
         let batch = self.batch;
         let interval = self.interval;
@@ -84,7 +134,6 @@ pub(super) struct Exporter {
     manual: Mutex<String>,
 }
 
-#[derive(Default)]
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
@@ -100,6 +149,7 @@ struct Entry {
 struct State {
     queue: VecDeque<Entry>,
     queued_bytes: usize,
+    rate_limit: RateLimit,
     in_flight: Option<u64>,
     generation: u64,
     flush_through: u64,
@@ -109,6 +159,39 @@ struct State {
 }
 
 impl State {
+    fn reject_if_limited(&mut self, now: Instant) -> bool {
+        if !self.rate_limit.exhausted(now) {
+            return false;
+        }
+        self.stats.dropped += 1;
+        self.stats.rate_limited += 1;
+        true
+    }
+
+    fn admit(&mut self, bytes: Option<Vec<u8>>, capacity: usize, enqueued: Instant) -> bool {
+        if self.reject_if_limited(enqueued) {
+            return false;
+        }
+        let Some(bytes) = bytes.filter(|bytes| {
+            !self.stopped
+                && self.deadline.is_none()
+                && self.queue.len() < capacity
+                && self.queued_bytes + bytes.len() <= MAX_QUEUE_BYTES
+        }) else {
+            self.stats.dropped += 1;
+            return false;
+        };
+        self.rate_limit.record(enqueued);
+        self.stats.accepted += 1;
+        self.queued_bytes += bytes.len();
+        self.queue.push_back(Entry {
+            id: self.stats.accepted,
+            bytes,
+            enqueued,
+        });
+        true
+    }
+
     fn discard(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.stats.failed += self.queue.len() as u64;
@@ -181,30 +264,20 @@ impl Exporter {
         &self,
         record: LogRecord,
         time: Duration,
-        current: impl FnOnce() -> bool,
+        current: impl Fn() -> bool,
     ) -> bool {
-        let bytes = otlp::record(record, time);
-        let mut state = self.shared.state.lock().unwrap();
-        if !current() {
+        // Skip JSON encoding during a burst when we can check without waiting.
+        // Another producer may take the last slot while we encode.
+        if let Ok(mut state) = self.shared.state.try_lock()
+            && (!current() || state.reject_if_limited(Instant::now()))
+        {
             return false;
         }
-        let Some(bytes) = bytes.filter(|bytes| {
-            !state.stopped
-                && state.deadline.is_none()
-                && state.queue.len() < self.capacity
-                && state.queued_bytes + bytes.len() <= MAX_QUEUE_BYTES
-        }) else {
-            state.stats.dropped += 1;
+        let bytes = otlp::record(record, time);
+        let mut state = self.shared.state.lock().unwrap();
+        if !current() || !state.admit(bytes, self.capacity, Instant::now()) {
             return false;
-        };
-        state.stats.accepted += 1;
-        let id = state.stats.accepted;
-        state.queued_bytes += bytes.len();
-        state.queue.push_back(Entry {
-            id,
-            bytes,
-            enqueued: Instant::now(),
-        });
+        }
         self.shared.changed.notify_all();
         true
     }
@@ -364,5 +437,46 @@ impl Analytics {
 impl Service {
     pub(crate) fn begin_flush(&self) -> Option<Drain> {
         self.export.as_ref().map(|export| export.flush(None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_windows_reset_at_the_boundary_without_carrying_unused_capacity() {
+        let start = Instant::now();
+        let window = Duration::from_millis(25);
+        let mut state = State {
+            rate_limit: RateLimit::new(2, window),
+            ..State::default()
+        };
+        let mut admit = |now| state.admit(Some(vec![]), 10, now);
+        assert!(admit(start));
+        let last = start + window - Duration::from_nanos(1);
+        assert!(admit(last));
+        assert!(!admit(last));
+        assert!(admit(start + window));
+        let after_idle = start + window * 100;
+        assert!(admit(after_idle));
+        assert!(admit(after_idle));
+        assert!(!admit(after_idle));
+        assert_eq!(state.stats.rate_limited, 2);
+    }
+
+    #[test]
+    fn a_zero_count_or_duration_disables_the_cap() {
+        let now = Instant::now();
+        for rate_limit in [
+            RateLimit::new(0, Duration::from_secs(10)),
+            RateLimit::new(1, Duration::ZERO),
+        ] {
+            let mut state = State {
+                rate_limit,
+                ..State::default()
+            };
+            assert!((0..3).all(|_| state.admit(Some(vec![]), 3, now)));
+        }
     }
 }

@@ -100,6 +100,35 @@ redirects disabled. No extra key or collector is needed. Use HTTPS in production
 - These records use a separate endpoint and in-memory queue. They do not
   create analytics events or enter the SDK's disk queue.
 
+### Log rate limits
+
+With `.logs(true)`, each client accepts **500 structured logs per 10 seconds**
+by default. All `Analytics` clones, `rune-log` messages and `capture_log` calls
+for that client share the limit. To change it, set the maximum and window
+on the builder.
+
+```rust
+use posthog_rune::PostHog;
+use std::time::Duration;
+
+let options = PostHog::new("phc_...")
+    .logs(true)
+    .log_rate_limit(100, Duration::from_secs(5));
+```
+
+The first accepted record starts a fixed window. Excess records are dropped
+immediately. The next record at or after the boundary starts a fresh window.
+Unused capacity does not carry over. Filtering, queue rejections and retries
+cost no allowance. Flushing or switching accounts does not reset the limit.
+
+For a rate-limited call, `LogOutcome.structured` is `false`. The message can
+still reach the replay console. `analytics.log_stats().rate_limited` counts
+these drops and is included in `dropped`.
+
+Set `.log_rate_limit(0, Duration::ZERO)` to disable the cap. Either zero
+argument is sufficient. The [queue and record size limits](#privacy-and-delivery)
+still apply.
+
 ## Replay console
 
 The console works with whole-window and isolated subtree replay. It records

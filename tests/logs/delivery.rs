@@ -8,6 +8,138 @@ use std::time::Instant;
 use tiny_http::{Header, Request, Response, Server};
 
 #[test]
+fn default_rate_limit_survives_flush_and_zero_disables_it() {
+    let project = Project::new();
+    for capped in [true, false] {
+        let options = project.options().logs(true).configure(|c| {
+            c.flush_at = 250;
+            c.max_batch_size = 250;
+        });
+        let rt = desktop(if capped {
+            options
+        } else {
+            options.log_rate_limit(0, Duration::from_secs(10))
+        });
+        let a = &rt.state;
+        for _ in 0..500 {
+            assert!(a.capture_log(info("within budget")).structured);
+        }
+        assert!(a.flush_logs_blocking(Duration::from_secs(5)));
+        assert_eq!(a.capture_log(info("one more")).structured, !capped);
+        assert_eq!(a.log_stats().rate_limited, u64::from(capped));
+        assert_eq!(a.log_stats().dropped, u64::from(capped));
+        assert!(a.flush_logs_blocking(Duration::from_secs(5)));
+    }
+    assert_eq!(records(&project).len(), 1001);
+}
+
+#[test]
+fn custom_window_reopens_while_the_first_record_is_still_queued() {
+    let project = Project::new();
+    let window = Duration::from_millis(25);
+    let rt = desktop(
+        project
+            .options()
+            .logs(true)
+            .log_rate_limit(1, window)
+            .configure(|c| {
+                c.flush_at = 100;
+                c.flush_interval = Duration::from_secs(60);
+            }),
+    );
+    let a = &rt.state;
+    let start = Instant::now();
+    assert!(a.capture_log(info("first")).structured);
+    wait_until(|| a.capture_log(info("next")).structured);
+    assert!(start.elapsed() >= window);
+    assert_eq!(a.log_stats().sent, 0);
+    assert!(a.flush_logs_blocking(Duration::from_secs(2)));
+    assert_eq!(records(&project).len(), 2);
+}
+
+#[test]
+fn only_admitted_records_consume_the_shared_rune_and_manual_budget() {
+    let project = Project::new();
+    let rt = desktop(
+        project
+            .options()
+            .log_rate_limit(2, Duration::from_secs(60))
+            .logs(true)
+            .before_log(|r| (r.body != "filtered").then_some(r)),
+    );
+    let a = &rt.state;
+    assert!(!a.capture_log(info("filtered")).structured);
+    assert!(!a.capture_log(info(&"x".repeat(65_536))).structured);
+    a.rune_logger().log(
+        &Record::builder()
+            .args(format_args!("facade"))
+            .level(Level::Info)
+            .build(),
+    );
+    assert!(a.clone().capture_log(info("manual")).structured);
+    a.identify("another-user");
+    assert!(!a.capture_log(info("excess")).structured);
+    assert!(a.flush_logs_blocking(Duration::from_secs(2)));
+    let batch = records(&project);
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[0]["body"]["stringValue"], "facade");
+    assert_eq!(batch[1]["body"]["stringValue"], "manual");
+    assert_eq!(
+        a.log_stats(),
+        LogStats {
+            accepted: 2,
+            sent: 2,
+            failed: 0,
+            dropped: 2,
+            rate_limited: 1,
+        }
+    );
+}
+
+#[test]
+fn concurrent_producers_share_one_limit_per_client() {
+    let project = Project::new();
+    let start = || {
+        desktop(
+            project
+                .options()
+                .logs(true)
+                .log_rate_limit(17, Duration::from_secs(60)),
+        )
+    };
+    let first = start();
+    let second = start();
+    let gate = Barrier::new(4);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            let a = first.state.clone();
+            let gate = &gate;
+            scope.spawn(move || {
+                gate.wait();
+                for _ in 0..25 {
+                    let _ = a.capture_log(info("concurrent"));
+                }
+            });
+        }
+    });
+    assert!(second.state.capture_log(info("independent")).structured);
+    assert!(first.state.flush_logs_blocking(Duration::from_secs(2)));
+    assert!(second.state.flush_logs_blocking(Duration::from_secs(2)));
+    assert_eq!(
+        first.state.log_stats(),
+        LogStats {
+            accepted: 17,
+            sent: 17,
+            failed: 0,
+            dropped: 83,
+            rate_limited: 83,
+        }
+    );
+    assert_eq!(second.state.log_stats().rate_limited, 0);
+    assert_eq!(records(&project).len(), 18);
+}
+
+#[test]
 fn otlp_preserves_types_severity_and_automatic_screen_context() {
     let project = Project::new();
     let rt = desktop(
@@ -218,7 +350,8 @@ fn opt_out_purges_waiting_records_and_invalidates_concurrent_filters() {
             accepted: 2,
             sent: 1,
             failed: 1,
-            dropped: 1
+            dropped: 1,
+            rate_limited: 0,
         }
     );
     let batch = records(&project);
@@ -334,7 +467,8 @@ fn transport_retries_the_same_batch_and_counts_partial_success() {
             accepted: 2,
             sent: 1,
             failed: 1,
-            dropped: 0
+            dropped: 0,
+            rate_limited: 0,
         }
     );
 }
