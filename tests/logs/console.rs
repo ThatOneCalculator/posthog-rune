@@ -104,6 +104,9 @@ fn replay_alone_has_no_console_and_structured_fields_never_enter_snapshots() {
     let outcome = a.capture_log(
         info("public")
             .target("private")
+            .trace_id("4bf92f3577b34da6a3ce929d0e0e4736")
+            .span_id("00f067aa0ba902b7")
+            .trace_flags(1)
             .attribute("private", "private"),
     );
     assert!(outcome.console && !outcome.structured);

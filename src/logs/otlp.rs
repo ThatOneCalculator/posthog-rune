@@ -48,6 +48,18 @@ fn attributes(
         .collect()
 }
 
+// Validate after before_log so a malformed ID can't spoil the whole batch.
+fn hex_id(mut id: String, digits: usize) -> Option<String> {
+    if id.len() != digits
+        || !id.bytes().all(|b| b.is_ascii_hexdigit())
+        || id.bytes().all(|b| b == b'0')
+    {
+        return None;
+    }
+    id.make_ascii_lowercase();
+    Some(id)
+}
+
 pub(super) fn record(mut log: LogRecord, time: Duration) -> Option<Vec<u8>> {
     if log.body.len() > MAX_RECORD_BYTES {
         return None;
@@ -65,12 +77,21 @@ pub(super) fn record(mut log: LogRecord, time: Duration) -> Option<Vec<u8>> {
     }
     let fields = attributes(log.attributes, 0)?;
     let nanos = time.as_nanos().to_string();
-    let bytes = serde_json::to_vec(&json!({
+    let mut record = json!({
         "timeUnixNano":nanos,"observedTimeUnixNano":nanos,
         "severityText":log.level.as_str(), "severityNumber":number,
         "body":{"stringValue":log.body}, "attributes":fields,
-    }))
-    .ok()?;
+    });
+    if let Some(id) = log.trace_id.and_then(|id| hex_id(id, 32)) {
+        record["traceId"] = id.into();
+    }
+    if let Some(id) = log.span_id.and_then(|id| hex_id(id, 16)) {
+        record["spanId"] = id.into();
+    }
+    if let Some(flags) = log.trace_flags {
+        record["flags"] = flags.into();
+    }
+    let bytes = serde_json::to_vec(&record).ok()?;
     (bytes.len() <= MAX_RECORD_BYTES).then_some(bytes)
 }
 

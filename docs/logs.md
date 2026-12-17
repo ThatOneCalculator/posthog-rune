@@ -100,6 +100,30 @@ redirects disabled. No extra key or collector is needed. Use HTTPS in production
 - These records use a separate endpoint and in-memory queue. They do not
   create analytics events or enter the SDK's disk queue.
 
+### Trace context
+
+Pass the current trace and span IDs to link a log to a distributed trace.
+
+```rust
+use posthog_rune::{Analytics, LogOutcome, LogRecord, rune_log::Level};
+
+fn synced(analytics: &Analytics, trace_id: &str, span_id: &str, flags: u8) -> LogOutcome {
+    analytics.capture_log(
+        LogRecord::new(Level::Info, "Changes synced")
+            .trace_id(trace_id)
+            .span_id(span_id)
+            .trace_flags(flags),
+    )
+}
+```
+
+The exporter writes the OTLP fields `traceId` (32 hex digits), `spanId`
+(16 hex digits) and `flags` (one byte). It normalizes IDs to lowercase and
+omits malformed or all-zero IDs without dropping the log. An explicit
+`trace_flags(0)` means the trace was unsampled. Omit the call when unknown.
+You can also set or clear these fields in `.before_log(...)` for records
+from Rune macros. Replay console messages contain only the level and body.
+
 ### Log rate limits
 
 With `.logs(true)`, each client accepts **500 structured logs per 10 seconds**

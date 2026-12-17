@@ -37,6 +37,12 @@ pub struct LogRecord {
     pub target: String,
     /// Structured fields. Nested arrays and objects are supported.
     pub attributes: BTreeMap<String, Value>,
+    /// W3C trace ID, 32 hexadecimal digits. Only sent to PostHog Logs.
+    pub trace_id: Option<String>,
+    /// W3C span ID, 16 hexadecimal digits. Only sent to PostHog Logs.
+    pub span_id: Option<String>,
+    /// W3C trace flags. Bit 0 is the sampled flag. `None` omits the field.
+    pub trace_flags: Option<u8>,
 }
 
 impl LogRecord {
@@ -47,6 +53,9 @@ impl LogRecord {
             body: body.into(),
             target: String::new(),
             attributes: BTreeMap::new(),
+            trace_id: None,
+            span_id: None,
+            trace_flags: None,
         }
     }
 
@@ -59,6 +68,24 @@ impl LogRecord {
     /// Add a typed field. A repeated key replaces the previous value.
     pub fn attribute(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
         self.attributes.insert(key.into(), value.into());
+        self
+    }
+
+    /// Attach a 32-digit hexadecimal trace ID. Invalid or all-zero IDs are omitted.
+    pub fn trace_id(mut self, id: impl Into<String>) -> Self {
+        self.trace_id = Some(id.into());
+        self
+    }
+
+    /// Attach a 16-digit hexadecimal span ID. Invalid or all-zero IDs are omitted.
+    pub fn span_id(mut self, id: impl Into<String>) -> Self {
+        self.span_id = Some(id.into());
+        self
+    }
+
+    /// Set the W3C trace flags, including an explicit zero for an unsampled trace.
+    pub fn trace_flags(mut self, flags: u8) -> Self {
+        self.trace_flags = Some(flags);
         self
     }
 }

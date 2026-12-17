@@ -129,7 +129,7 @@ capturing a real desktop.
 | Log filtering | ✅ Rune · [`before_log`](logs.md#privacy-and-delivery) edits or drops records for both log destinations | ✅ `logs.beforeSend` | ✅ `logs.setBeforeSend` |
 | Log rate limits | ✅ Rune · [`log_rate_limit`](logs.md#log-rate-limits) defaults to 500 structured logs per 10 seconds per client | ✅ `maxLogsPerInterval` | ✅ `rateCapMaxLogs` and `rateCapWindowSeconds` |
 | Log delivery after restart | ❌ Rune · [Bounded in-memory queue and retries](logs.md#privacy-and-delivery) | ❌ [In-memory buffer][js-log-config] | ✅ [Disk queue][ios-log-queue] |
-| Trace and span IDs on logs | ❌ No dedicated OTLP trace, span or flags fields | ✅ [`trace_id`, `span_id` and `trace_flags`][js-log-fields] | ✅ [`traceId`, `spanId` and `traceFlags`][ios] |
+| Trace and span IDs on logs | ✅ Rune · [OTLP trace ID, span ID and flags](logs.md#trace-context) on `LogRecord` | ✅ [`trace_id`, `span_id` and `trace_flags`][js-log-fields] | ✅ [`traceId`, `spanId` and `traceFlags`][ios] |
 | Automatic tracing headers | ❌ No outgoing HTTP header injection | ✅ [Configured hosts](https://posthog.com/docs/libraries/js/config) receive person, session and window IDs | ✅ [Matching `URLSession` hosts][ios-headers] receive person and session IDs |
 | Dedicated AI event queue | ❌ No separate queue for AI events | ❌ No dedicated AI queue | ✅ [`captureAi`][ios] uses a separate disk queue |
 | LLM trace feedback and metrics | ❌ No dedicated helper methods | ✅ [`captureTraceFeedback` and `captureTraceMetric`][js-trace] | ❌ No dedicated helper methods |

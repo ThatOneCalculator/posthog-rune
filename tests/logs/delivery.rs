@@ -140,6 +140,63 @@ fn concurrent_producers_share_one_limit_per_client() {
 }
 
 #[test]
+fn trace_context_is_filtered_and_exported_as_otlp_fields() {
+    const TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const SPAN: &str = "00f067aa0ba902b7";
+    let project = Project::new();
+    let rt = desktop(project.options().logs(true).before_log(|mut log| {
+        match log.body.as_str() {
+            "redact" => {
+                log.trace_id = None;
+                log.span_id = None;
+                log.trace_flags = None;
+            }
+            "facade" => return Some(log.trace_id(TRACE).span_id(SPAN).trace_flags(1)),
+            "malformed" => log.span_id = Some("g".repeat(16)),
+            _ => {}
+        }
+        Some(log)
+    }));
+    let a = &rt.state;
+    for record in [
+        info("unsampled")
+            .trace_id(TRACE.to_uppercase())
+            .span_id(SPAN)
+            .trace_flags(0),
+        info("redact").trace_id(TRACE).span_id(SPAN).trace_flags(1),
+        info("malformed").trace_id("0".repeat(32)).span_id(SPAN),
+        info("bad length").trace_id(SPAN).span_id(TRACE),
+        info("trace only").trace_id(TRACE),
+    ] {
+        assert!(a.capture_log(record).structured);
+    }
+    a.rune_logger().log(
+        &Record::builder()
+            .args(format_args!("facade"))
+            .level(Level::Info)
+            .build(),
+    );
+    assert!(a.flush_logs_blocking(Duration::from_secs(2)));
+    let batch = records(&project);
+    assert_eq!(batch.len(), 6);
+    assert_eq!(batch[0]["traceId"], TRACE);
+    assert_eq!(batch[0]["spanId"], SPAN);
+    assert_eq!(batch[0]["flags"], 0);
+    for key in ["traceId", "spanId", "flags"] {
+        assert_eq!(attr(&batch[0], key), &Value::Null);
+        for record in &batch[1..4] {
+            assert!(record.get(key).is_none());
+        }
+    }
+    assert_eq!(batch[4]["traceId"], TRACE);
+    assert!(batch[4].get("spanId").is_none());
+    assert!(batch[4].get("flags").is_none());
+    assert_eq!(batch[5]["traceId"], TRACE);
+    assert_eq!(batch[5]["spanId"], SPAN);
+    assert_eq!(batch[5]["flags"], 1);
+}
+
+#[test]
 fn otlp_preserves_types_severity_and_automatic_screen_context() {
     let project = Project::new();
     let rt = desktop(
